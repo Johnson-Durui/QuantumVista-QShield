@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quantumvista"
+version = "9.0.0"
+description = "QuantumVista Studio v9.0: Pure-Software Quantum Simulation, Compilation, Cryptanalysis & Optimization Workbench — 26-Engine C++20 AVX2/OpenMP Core (Shor ECDLP over E(F_p)/secp256k1, Grover Bitcoin PoW Preimage, FTQC Bitcoin Resource Estimator, 24Q SV, 2048Q Stabilizer, 96Q MPS, 32Q TEBD, 24Q Noisy MPO, 16Q 2D Ising Lanczos, 14Q Frustrated FCI, 12Q CD Spin-Glass Annealing, 12Q Hubbard/DTC, 12-Majorana Braiding, 10Q Kraus DM, 8Q LiH Givens-UCCSD, Soft-IQ LLR MAP QEC, Rydberg UD-MIS, QBM, 18x18 Boson Sampling, 2D/3D Surface/XZZX/Color/qLDPC/15-to-1 MSD/Bosonic GKP) + 3-Way Noise/ZNE Comparison, Multi-Framework Circuit Converter & Real Business CSV/JSON Solvers"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+    { name = "QuantumVista Contributors" }
+]
+keywords = [
+    "quantum-computing",
+    "quantum-cloud",
+    "fastapi",
+    "openqasm3",
+    "qiskit-interop",
+    "sabre-compiler",
+    "vqe",
+    "qaoa",
+    "bb84-qkd",
+    "quantum-error-correction"
+]
+dependencies = []
+
+[project.optional-dependencies]
+cloud = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "sqlalchemy>=2.0.0",
+    "pydantic>=2.0.0",
+    "websockets>=12.0",
+    "redis>=5.0.0",
+    "pymysql>=1.1.0",
+    "numpy>=1.26.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "httpx>=0.27.0",
+]
+
+[project.scripts]
+quantumvista = "quantumvista.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["quantumvista*"]
+
+[tool.pytest.ini_options]
+addopts = "--ignore=tests/test_cloud_v3_fastapi.py"

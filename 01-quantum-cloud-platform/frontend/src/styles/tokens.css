@@ -1,0 +1,81 @@
+/* QuantumVista Studio v9.0 — Commercial Design Tokens */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #090b10;
+  --bg-surface: #0f131c;
+  --bg-elevated: #151b26;
+  --bg-inset: #0b0e15;
+  --bg-hover: rgba(255, 255, 255, 0.045);
+  --bg-active: rgba(59, 130, 246, 0.13);
+
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-accent: rgba(59, 130, 246, 0.45);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  --accent: #3b82f6;
+  --accent-bright: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-fg: #ffffff;
+
+  --emerald: #10b981;
+  --emerald-soft: rgba(16, 185, 129, 0.13);
+  --amber: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.14);
+  --rose: #ef4444;
+  --rose-soft: rgba(239, 68, 68, 0.14);
+
+  --chart-grid: rgba(148, 163, 184, 0.14);
+  --chart-axis: #64748b;
+  --chart-surface: #0b0f17;
+  --shadow-popover: 0 18px 42px rgba(0, 0, 0, 0.55);
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "SFMono-Regular", monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-inset: #f4f7fb;
+  --bg-hover: rgba(15, 23, 42, 0.04);
+  --bg-active: rgba(37, 99, 235, 0.09);
+
+  --border-hairline: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-accent: rgba(37, 99, 235, 0.42);
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --accent: #2563eb;
+  --accent-bright: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --accent-fg: #ffffff;
+
+  --emerald: #059669;
+  --emerald-soft: rgba(5, 150, 105, 0.10);
+  --amber: #d97706;
+  --amber-soft: rgba(217, 119, 6, 0.11);
+  --rose: #dc2626;
+  --rose-soft: rgba(220, 38, 38, 0.10);
+
+  --chart-grid: rgba(15, 23, 42, 0.09);
+  --chart-axis: #64748b;
+  --chart-surface: #f8fafc;
+  --shadow-popover: 0 18px 42px rgba(15, 23, 42, 0.14);
+}

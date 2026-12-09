@@ -1,0 +1,51 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: qv-cloud-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: qv_root_password
+      MYSQL_DATABASE: quantumvista
+      MYSQL_USER: qv_user
+      MYSQL_PASSWORD: qv_password
+    ports:
+      - "3306:3306"
+    volumes:
+      - qv_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "qv_user", "-pqv_password"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    container_name: qv-cloud-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  quantumvista-cloud:
+    build: .
+    container_name: quantumvista-studio-v9
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      QV_DATABASE_URL: mysql+pymysql://qv_user:qv_password@mysql:3306/quantumvista?charset=utf8mb4
+      QV_REDIS_URL: redis://redis:6379/0
+      QV_REQUIRE_AUTH: "0"
+    ports:
+      - "8765:8765"
+    volumes:
+      - qv_app_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  qv_mysql_data:
+  qv_app_data:

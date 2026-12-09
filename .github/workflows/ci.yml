@@ -1,0 +1,186 @@
+name: Flagship CI (33 C++20 Engines · Python 3.11 · Node 20)
+
+# QuantumVista Studio v9.0.0 (26 C++20 engines) + QShield PQC Enterprise v2.0.0 (7 zero-dependency C++20 engines)
+# Every job runs on windows-latest with MSVC 2022 so the /W4 /WX zero-warning gate matches local development.
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flagship-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Portfolio gates: link/version/parity audit, strict 33-engine MSVC /W4 /WX,
+  #    Python AST audit and GitHub pre-flight (secrets, caches, OSS files, links).
+  # ---------------------------------------------------------------------------
+  portfolio-audit:
+    name: Portfolio audit · 33-engine MSVC /W4 /WX · pre-flight
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Enable MSVC 2022 x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Link, CMake/build_native parity (26 + 7 = 33), version & UI-hygiene audit
+        run: python scripts/verify_portfolio_links_and_versions.py
+
+      - name: Strict MSVC /W4 /WX compile of all 33 C++20 engines + Python AST audit
+        run: python scripts/audit_portfolio_strict.py
+
+      - name: GitHub open-source pre-flight audit
+        run: python scripts/github_preflight_audit.py
+
+      - name: Upload 33-engine audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-report-33-engines
+          path: docs/AUDIT_REPORT_33_ENGINES.json
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # 2. QuantumVista Studio v9.0.0 — 26 C++20 engines, pytest, doctor, Example 14
+  # ---------------------------------------------------------------------------
+  quantumvista:
+    name: QuantumVista v9.0 · 26 engines · pytest · Example 14
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 01-quantum-cloud-platform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: 01-quantum-cloud-platform/pyproject.toml
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build 26-engine C++20 AVX2/FMA/OpenMP native core
+        run: python cpp_core/build_native.py
+
+      - name: Install QuantumVista (cloud + dev extras)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[cloud,dev]"
+
+      - name: Doctor (26/26 C++20 engines)
+        run: python -m quantumvista doctor
+
+      - name: Pytest
+        run: python -m pytest -q -p no:cacheprovider
+
+      - name: Example 14 — Shor ECDLP, Grover PoW & FTQC Bitcoin resources
+        run: python examples/14_quantum_bitcoin_ecdlp_shor_and_grover_pow.py
+
+  # ---------------------------------------------------------------------------
+  # 3. QShield PQC Enterprise v2.0.0 — 7 zero-dependency engines, KATs, Example 05
+  # ---------------------------------------------------------------------------
+  qshield:
+    name: QShield PQC v2.0 · 7 zero-dep engines · KAT · Example 05
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 02-pqc-security-platform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: 02-pqc-security-platform/pyproject.toml
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build 7-engine zero-dependency C++20 crypto core
+        run: python cpp_core/build_native.py
+
+      - name: Install QShield (enterprise + dev extras)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[enterprise,dev]"
+
+      - name: Doctor (7/7 engines + NIST/RFC/BIP KATs)
+        run: python -m qshield doctor
+
+      - name: Pytest
+        run: python -m pytest -q -p no:cacheprovider
+
+      - name: CLI bench & demo
+        run: |
+          python -m qshield bench --iterations 5
+          python -m qshield demo
+
+      - name: Example 05 — Bitcoin quantum audit & BIP-360 P2QRH hybrid migration
+        run: python examples/05_bitcoin_quantum_audit_and_pqc_migration.py
+
+  # ---------------------------------------------------------------------------
+  # 4. React 18 / TypeScript consoles — tsc --noEmit + Vite production build
+  # ---------------------------------------------------------------------------
+  frontend:
+    name: Frontend · ${{ matrix.repo }} · tsc + Vite
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: ["01-quantum-cloud-platform", "02-pqc-security-platform"]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ matrix.repo }}/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: |
+          if (Test-Path package-lock.json) { npm ci } else { npm install --no-audit --no-fund }
+
+      - name: TypeScript type-check
+        run: npx tsc --noEmit
+
+      - name: Vite production build
+        run: npm run build
+
+      - name: Node JS engine tests (QuantumVista)
+        if: matrix.repo == '01-quantum-cloud-platform'
+        working-directory: ${{ matrix.repo }}
+        run: node tests/test_js_engine.mjs

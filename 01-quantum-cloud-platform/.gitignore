@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+frontend/dist/
+
+# Node / Web
+node_modules/
+frontend/node_modules/
+npm-debug.log*
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Native C++20 intermediate build artifacts (prebuilt cpp_core/*.dll is kept)
+*.obj
+*.o
+*.exp
+*.lib
+*.pdb
+*.ilk
+cpp_core/build/
+
+# Tooling caches & secrets
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+frontend/.vite/
+.env
+.env.*
+!.env.example
+
+# Runtime SQLite Databases & Temporary Scratch Files
+data/
+*.db
+*.db-shm
+*.db-wal
+*.tmp
+*.log
