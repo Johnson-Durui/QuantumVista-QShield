@@ -1,45 +1,25 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=69", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "qshield-pqc"
-version = "2.0.0"
-description = "量盾 QShield PQC Enterprise v2.0: 7-Engine Zero-Dependency C++20 AVX2/OpenMP Post-Quantum Cryptography Platform (NIST FIPS 203 ML-KEM, FIPS 204 ML-DSA, FIPS 205 SLH-DSA, X25519+ML-KEM-768+AES-256-GCM Hybrid Envelope, Bitcoin secp256k1/BIP-340/BIP-360 P2QRH Hybrid Migration, CBOM CycloneDX 1.6 Scanner, Tamper-Evident KMS & 3-Tier PQC PKI)"
+name = "qshield"
+version = "3.0.0"
+description = "ML-KEM, ML-DSA and SLH-DSA written from scratch in C++20 and checked against NIST's official test vectors. Research code, not audited."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
-authors = [
-    { name = "QShield PQC Contributors" }
-]
-keywords = [
-    "post-quantum-cryptography",
-    "pqc",
-    "ml-kem",
-    "ml-dsa",
-    "slh-dsa",
-    "cbom",
-    "cyclonedx",
-    "kms",
-    "pki",
-    "fastapi"
-]
 dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "Topic :: Security :: Cryptography",
+    "Development Status :: 3 - Alpha",
+]
 
 [project.optional-dependencies]
-enterprise = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.30.0",
-    "sqlalchemy>=2.0.0",
-    "pydantic>=2.0.0",
-    "websockets>=12.0",
-    "numpy>=1.26.0",
-    "pyyaml>=6.0.0",
-]
-dev = [
-    "pytest>=8.0.0",
-    "httpx>=0.27.0",
-]
+server = ["fastapi>=0.110", "uvicorn>=0.29"]
+dev = ["pytest>=8", "httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.29"]
 
 [project.scripts]
 qshield = "qshield.cli:main"
@@ -47,7 +27,10 @@ qshield = "qshield.cli:main"
 [tool.setuptools.packages.find]
 include = ["qshield*"]
 
+[tool.setuptools.package-data]
+qshield = ["_native/*", "conformance/data/*", "web/*", "web/**/*"]
+
 [tool.pytest.ini_options]
-pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["slow: takes more than a few seconds"]

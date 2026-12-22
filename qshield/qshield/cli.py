@@ -1,254 +1,306 @@
-"""Command-line interface for 量盾 QShield PQC Enterprise (``python -m qshield``)."""
+"""Command line: python -m qshield <command>.
+
+    doctor          is the library there, and does it give official answers?
+    conformance     run the official test vectors and print the table
+    keygen / keys   create and list keys (private keys encrypted with your passphrase)
+    sign / verify   ML-DSA and SLH-DSA signatures of a file
+    encrypt / decrypt   QSENV1 envelopes (this project's own format)
+    scan            look for quantum-vulnerable and weak cryptography in code
+    address         what a Bitcoin address reveals
+    p2mr            build a BIP-360 P2MR output from a script tree (JSON)
+    serve           the local web console (127.0.0.1 only unless --allow-remote)
+"""
 
 from __future__ import annotations
 
 import argparse
+import base64
+import getpass
 import json
+import os
 import sys
 from pathlib import Path
 
-from qshield import __product__, __version__
-from qshield.config import QShieldSettings
-from qshield.server.app import build_container, create_app
+from . import __version__
 
 
-def _cmd_serve(args: argparse.Namespace) -> int:
-    import uvicorn
+def _out(obj) -> None:
+    print(json.dumps(obj, indent=2, ensure_ascii=False))
 
-    cfg = QShieldSettings.from_env()
-    host = args.host or cfg.host
-    port = args.port or cfg.port
-    merged = QShieldSettings(
-        host=host,
-        port=port,
-        db_url=cfg.db_url,
-        workspace_root=cfg.workspace_root,
-        web_dist_dir=cfg.web_dist_dir,
-        dll_path=cfg.dll_path,
-        auto_seed=cfg.auto_seed,
-    )
-    app = create_app(merged)
-    print(f"[QShield] 启动 {__product__} v{__version__} -> http://{host}:{port}")
-    uvicorn.run(app, host=host, port=port, log_level="info")
+
+def _passphrase(args, confirm: bool = False) -> str:
+    if args.passphrase_env:
+        value = os.environ.get(args.passphrase_env)
+        if not value:
+            raise SystemExit(f"environment variable {args.passphrase_env} is empty")
+        return value
+    first = getpass.getpass("Passphrase: ")
+    if confirm and getpass.getpass("Repeat it: ") != first:
+        raise SystemExit("the two passphrases differ")
+    return first
+
+
+def _library_or_exit():
+    from .native import NativeCoreUnavailable, info
+    try:
+        return info()
+    except NativeCoreUnavailable as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2)
+
+
+# ------------------------------------------------------------------ commands ---
+
+def cmd_doctor(args) -> int:
+    lib = _library_or_exit()
+    from .conformance.runner import run_pack
+    quick = {"hash", "hmac", "aes_gcm", "x25519", "mlkem.keygen", "mlkem.encaps", "mlkem.decaps", "mldsa.keygen",
+             "mldsa.verify", "slhdsa.keygen", "ecdsa.verify_der", "bip340.verify", "p2mr.output"}
+    rep = run_pack("core", ops=quick, per_group=1)
+    status = "ok" if rep.failed == 0 and rep.passed > 0 else "FAILED"
+    _out({"qshield": __version__, "library": lib, "official_vectors_quick_check": {
+        "cases": len(rep.results), "passed": rep.passed, "failed": rep.failed, "skipped": rep.skipped}, "status": status})
+    return 0 if status == "ok" else 1
+
+
+def cmd_conformance(args) -> int:
+    _library_or_exit()
+    from .conformance.runner import markdown_table, run_pack, summary_rows
+    pack = args.pack
+    last = [0]
+
+    def progress(n, r):
+        if not args.quiet and n - last[0] >= 200:
+            last[0] = n
+            print(f"  ... {n} cases", file=sys.stderr)
+
+    rep = run_pack(pack, only=args.only, progress=progress)
+    print(f"Official test vectors ({rep.meta.get('pack', pack)} pack): {len(rep.results)} cases, "
+          f"{rep.passed} passed, {rep.failed} failed, {rep.skipped} skipped, {rep.seconds:.0f} s")
+    for row in summary_rows(rep):
+        print(f"  {row['source']:<13} {row['family']:<18} {row['passed']:>6} / {row['cases'] - row['skipped']:<6}"
+              f"{'  skipped ' + str(row['skipped']) if row['skipped'] else ''}")
+    for row in rep.rows():
+        for f in row["failures"]:
+            print("  FAILED", f, file=sys.stderr)
+    if args.json:
+        Path(args.json).write_text(json.dumps(rep.to_json(), indent=1), encoding="utf-8")
+    if args.markdown:
+        Path(args.markdown).write_text(markdown_table(rep) + "\n", encoding="utf-8")
+    return 0 if rep.failed == 0 else 1
+
+
+def cmd_keygen(args) -> int:
+    _library_or_exit()
+    from .keystore import KeyStore
+    rec = KeyStore().create(args.label or args.algorithm, args.algorithm, _passphrase(args, confirm=True))
+    _out(rec.public_json())
     return 0
 
 
-def _cmd_doctor(_args: argparse.Namespace) -> int:
-    container = build_container()
+def cmd_keys(args) -> int:
+    from .keystore import KeyStore
+    _out([r.public_json() for r in KeyStore().list()])
+    return 0
+
+
+def cmd_sign(args) -> int:
+    _library_or_exit()
+    from .keystore import KeyStore
+    sig = KeyStore().sign(args.key, _passphrase(args), Path(args.file).read_bytes(), args.context.encode("utf-8"))
+    out = Path(args.out or (args.file + ".sig"))
+    out.write_bytes(sig)
+    print(f"wrote {out} ({len(sig)} bytes)")
+    return 0
+
+
+def cmd_verify(args) -> int:
+    _library_or_exit()
+    from .keystore import KeyStore
+    ks = KeyStore()
+    rec = ks.get(args.key)
+    ok = ks.verify(rec.algorithm, rec.public_key, Path(args.file).read_bytes(), Path(args.signature).read_bytes(),
+                   args.context.encode("utf-8"))
+    note = f" (key revoked on {rec.revoked['at']}: {rec.revoked['reason']})" if rec.revoked and ok else ""
+    print(("valid" if ok else "INVALID") + note)
+    return 0 if ok else 1
+
+
+def cmd_encrypt(args) -> int:
+    _library_or_exit()
+    from .keystore import KeyStore
+    aad = args.aad.encode("utf-8")
+    env = KeyStore().encrypt(args.key, Path(args.file).read_bytes(), aad)
+    doc = {"format": "QSENV1", "key": args.key, "aad": base64.b64encode(aad).decode(),
+           **{k: base64.b64encode(getattr(env, k)).decode() for k in
+              ("ephemeral_public_key", "mlkem_ciphertext", "nonce", "tag", "ciphertext")}}
+    out = Path(args.out or (args.file + ".qsenv"))
+    out.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    print(f"wrote {out}")
+    return 0
+
+
+def cmd_decrypt(args) -> int:
+    _library_or_exit()
+    from . import crypto
+    from .keystore import KeyStore
+    doc = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    env = crypto.Envelope(*(base64.b64decode(doc[k]) for k in
+                            ("ephemeral_public_key", "mlkem_ciphertext", "nonce", "tag", "ciphertext")))
     try:
-        core_info = container.core.core_info()
-        kats = container.core.run_kat_self_tests()
-        audit = container.kms.verify_audit_chain()
-        keys = container.kms.list_keys()
-        certs = container.pki.list_certificates()
-        btc_kat = container.bitcoin.kat_report()
-        web_ok = (container.settings.web_dist_dir / "index.html").exists()
-        engines_ok = core_info["loaded"] and core_info["engines_ready"] == core_info["engines_total"]
-
-        report = {
-            "product": __product__,
-            "version": __version__,
-            "status": "healthy" if (engines_ok and all(t["passed"] for t in kats) and audit["valid"]) else "degraded",
-            "native_core": {
-                "loaded": core_info["loaded"],
-                "engines_ready": core_info["engines_ready"],
-                "engines_total": core_info["engines_total"],
-                "simd_isa": core_info["simd_isa"],
-                "dll_path": core_info["dll_path"],
-            },
-            "bitcoin_engine_kats": {
-                "loaded": container.bitcoin.loaded,
-                "kats_passed": btc_kat["passed"],
-                "kats_total": btc_kat["total"],
-                "all_passed": container.bitcoin.loaded and btc_kat["total"] > 0 and btc_kat["passed"] == btc_kat["total"],
-            },
-            "kat_self_tests": kats,
-            "kms_keys": len(keys),
-            "pki_certs": certs["total"],
-            "audit_chain_valid": audit["valid"],
-            "web_dist_ready": web_ok,
-        }
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0 if report["status"] == "healthy" else 1
-    finally:
-        container.db.close()
+        pt = KeyStore().decrypt(args.key, _passphrase(args), env, base64.b64decode(doc.get("aad", "")))
+    except crypto.AuthenticationFailed:
+        print("refused: the envelope was changed, or it was made for another key", file=sys.stderr)
+        return 1
+    out = Path(args.out or args.file.removesuffix(".qsenv") + ".decrypted")
+    out.write_bytes(pt)
+    print(f"wrote {out} ({len(pt)} bytes)")
+    return 0
 
 
-def _cmd_scan(args: argparse.Namespace) -> int:
-    container = build_container()
+def cmd_scan(args) -> int:
+    from .scanner import scan_path
     try:
-        target = Path(args.path)
-        report = container.scanner.scan_arbitrary_path_cli(target, max_files=args.max_files)
-        if args.out:
-            out_path = Path(args.out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            ext = out_path.suffix.lower()
-            if ext == ".csv":
-                out_path.write_text(container.scanner.export_csv(report), encoding="utf-8")
-            elif ext == ".md":
-                out_path.write_text(container.scanner.export_markdown(report), encoding="utf-8")
-            else:
-                cbom = container.scanner.export_cyclonedx(report)
-                out_path.write_text(json.dumps(cbom, ensure_ascii=False, indent=2), encoding="utf-8")
-            print(f"[QShield] 已导出 CBOM 报告至：{out_path.resolve()}")
-        print(
-            json.dumps(
-                {
-                    "scan_id": report["scan_id"],
-                    "target": report["target"],
-                    "files_scanned": report["files_scanned"],
-                    "lines_scanned": report["lines_scanned"],
-                    "hndl_risk_score": report["hndl_risk_score"],
-                    "summary": report["summary"],
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-        return 0
-    finally:
-        container.db.close()
+        rep = scan_path(args.path)
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    data = rep.to_json()
+    if args.json:
+        Path(args.json).write_text(json.dumps(data, indent=1), encoding="utf-8")
+    for f in rep.findings:
+        print(f"{f.file}:{f.line}: {f.algorithm} ({f.severity}) -> {f.advice}\n    {f.text}")
+    skipped = sum(rep.files_skipped.values())
+    print(f"\n{rep.files_scanned} files scanned, {skipped} skipped "
+          f"({', '.join(f'{n} {r}' for r, n in rep.files_skipped.items()) or 'none'}); "
+          f"{len(rep.findings)} findings, {rep.quantum_vulnerable} quantum-vulnerable")
+    if rep.files_scanned == 0:
+        return 2
+    return 1 if rep.findings else 0
 
 
-def _cmd_bench(args: argparse.Namespace) -> int:
-    container = build_container()
+def cmd_address(args) -> int:
+    from .bitcoin.addresses import classify
     try:
-        bench = container.core.run_benchmark_suite(iterations=args.iterations, include_slh_dsa=not args.skip_slh)
-        if container.bitcoin.loaded:
-            bench["bitcoin_p2qrh_bench"] = container.bitcoin.bench(iterations=min(args.iterations, 200))
-        print(json.dumps(bench, ensure_ascii=False, indent=2))
-        return 0
-    finally:
-        container.db.close()
+        _out(classify(args.address).__dict__)
+    except ValueError as exc:
+        print(f"not a valid Bitcoin address: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
-def _cmd_demo(_args: argparse.Namespace) -> int:
-    container = build_container()
+def cmd_p2mr(args) -> int:
+    _library_or_exit()
+    from .bitcoin import p2mr
+    tree = json.loads(Path(args.tree).read_text(encoding="utf-8"))
+    out = p2mr.output(tree, hrp=args.hrp)
+    _out({"merkle_root": out.merkle_root.hex(), "script_pubkey": out.script_pubkey.hex(), "address": out.address,
+          "leaves": [{"id": lf.id, "leaf_version": lf.leaf_version, "leaf_hash": lf.leaf_hash.hex(),
+                      "control_block": out.control_block(lf).hex()} for lf in out.leaves]})
+    return 0
+
+
+def cmd_serve(args) -> int:
+    _library_or_exit()
+    loopback = {"127.0.0.1", "localhost", "::1"}
+    if args.host not in loopback and not args.allow_remote:
+        print(f"refusing to listen on {args.host}: other computers could reach your keys. "
+              "Use --allow-remote if you really mean it.", file=sys.stderr)
+        return 2
     try:
-        print(f"=== {__product__} v{__version__} 全链路端到端演练 ===")
-        # 1. Hybrid Envelope Encrypt + Decrypt + Tamper Reject
-        enc = container.gateway.envelope_encrypt(
-            plaintext='{"order_id":"TX-2026-8891","amount":1280000,"currency":"CNY"}',
-            aad="tenant=fin-core|env=prod",
-        )
-        ok_dec, dec_res = container.gateway.envelope_decrypt(
-            key_id=enc["key_id"],
-            key_version=enc["key_version"],
-            aad="tenant=fin-core|env=prod",
-            envelope=enc["envelope"],
-        )
-        ok_tamper, tamper_res = container.gateway.envelope_decrypt(
-            key_id=enc["key_id"],
-            key_version=enc["key_version"],
-            aad="tenant=fin-core|env=prod",
-            envelope=enc["envelope"],
-            tamper_byte_index=0,
-            tamper_target="ciphertext",
-        )
-        # 2. ML-DSA-65 Sign + Verify + Tamper Reject
-        sig = container.gateway.sign_message("QShield Release Artifact SHA3 Manifest v2.0", algorithm="ML-DSA-65")
-        ver_ok = container.gateway.verify_message(
-            message="QShield Release Artifact SHA3 Manifest v2.0",
-            signature_b64=sig["signature_b64"],
-            key_id=sig["key_id"],
-        )
-        ver_bad = container.gateway.verify_message(
-            message="QShield Release Artifact SHA3 Manifest v2.0 [TAMPERED]",
-            signature_b64=sig["signature_b64"],
-            key_id=sig["key_id"],
-        )
-        # 3. 3-Tier PQC PKI Chain Verification & Audit Hash Chain
-        certs = container.pki.list_certificates()["items"]
-        leaf = next(c for c in certs if c["tier"] == "LEAF")
-        chain_res = container.pki.verify_chain(leaf["cert_id"])
-
-        # 4. Bitcoin secp256k1 / BIP-340 / BIP-360 P2QRH Hybrid Migration + 1-Bit Tamper Interception
-        btc_audit = container.bitcoin.audit_utxos()
-        btc_mig_ok = container.bitcoin.hybrid_migrate(
-            utxo_txid="0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9",
-            vout=0,
-            amount_btc=50.0,
-            destination_type="P2QRH-ML-DSA-65",
-            tamper_mode="none",
-        )
-        btc_mig_tamper = container.bitcoin.hybrid_migrate(
-            utxo_txid="0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9",
-            vout=0,
-            amount_btc=50.0,
-            destination_type="P2QRH-ML-DSA-65",
-            tamper_mode="pqc_sig",
-        )
-        audit_res = container.kms.verify_audit_chain()
-
-        summary = {
-            "native_cpp20": container.core.loaded,
-            "engines_ready": container.core.core_info()["engines_ready"],
-            "hybrid_envelope_decrypt_ok": ok_dec and dec_res["verified"],
-            "hybrid_envelope_tamper_rejected": (not ok_tamper) and (not tamper_res["verified"]),
-            "mldsa65_verify_ok": ver_ok["verified"],
-            "mldsa65_tamper_rejected": not ver_bad["verified"],
-            "pki_3tier_chain_valid": chain_res["valid"],
-            "bitcoin_utxo_audited_btc": btc_audit["summary"]["total_btc"],
-            "bitcoin_p2qrh_hybrid_verify_ok": btc_mig_ok["overall_verified"],
-            "bitcoin_p2qrh_tamper_intercepted": btc_mig_tamper["tamper_intercepted"] and not btc_mig_tamper["overall_verified"],
-            "kms_sha256_audit_chain_valid": audit_res["valid"],
-            "kms_audit_entries": audit_res["entries_checked"],
-        }
-        print(json.dumps(summary, ensure_ascii=False, indent=2))
-        passed = all(
-            [
-                summary["hybrid_envelope_decrypt_ok"],
-                summary["hybrid_envelope_tamper_rejected"],
-                summary["mldsa65_verify_ok"],
-                summary["mldsa65_tamper_rejected"],
-                summary["pki_3tier_chain_valid"],
-                summary["bitcoin_p2qrh_hybrid_verify_ok"],
-                summary["bitcoin_p2qrh_tamper_intercepted"],
-                summary["kms_sha256_audit_chain_valid"],
-            ]
-        )
-        return 0 if passed else 1
-    finally:
-        container.db.close()
+        import uvicorn
+    except ImportError:
+        print("The web console needs the server extra: pip install 'qshield[server]'", file=sys.stderr)
+        return 2
+    from .server.app import create_app
+    app, token = create_app(host=args.host, port=args.port)
+    shown = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    print(f"QShield {__version__}: open http://{shown}:{args.port}/#token={token}")
+    print("The token in that address is required for every request; it changes at each start.")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="qshield",
-        description=f"{__product__} v{__version__} 命令行管理工具",
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
+    ap = argparse.ArgumentParser(prog="qshield", description=__doc__.splitlines()[0])
+    ap.add_argument("--version", action="version", version=f"qshield {__version__}")
+    sub = ap.add_subparsers(dest="command", required=True)
 
-    p_serve = sub.add_parser("serve", help="启动 QShield 企业级 API 与控制台服务")
-    p_serve.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
-    p_serve.add_argument("--port", type=int, default=8788, help="监听端口（默认 8788）")
-    p_serve.set_defaults(func=_cmd_serve)
+    sub.add_parser("doctor", help="check the native library with a quick set of official vectors").set_defaults(fn=cmd_doctor)
 
-    p_doc = sub.add_parser("doctor", help="检查 C++20 密码内核、NIST 自检、审计链与数据库状态")
-    p_doc.set_defaults(func=_cmd_doctor)
+    p = sub.add_parser("conformance", help="run the official test vectors")
+    p.add_argument("--pack", default="core", help="'core' (included), or the path of a full pack (scripts/fetch_vectors.py)")
+    p.add_argument("--only", help="only cases whose family, parameter set or operation contains this text")
+    p.add_argument("--json", help="write the full result as JSON")
+    p.add_argument("--markdown", help="write the table as Markdown")
+    p.add_argument("--quiet", action="store_true")
+    p.set_defaults(fn=cmd_conformance)
 
-    p_scan = sub.add_parser("scan", help="扫描指定文件或目录的密码资产并生成 CBOM 报告")
-    p_scan.add_argument("path", help="目标文件或目录路径")
-    p_scan.add_argument("--out", default="", help="导出路径（.json=CycloneDX 1.6 / .csv / .md）")
-    p_scan.add_argument("--max-files", type=int, default=250, help="最大扫描文件数")
-    p_scan.set_defaults(func=_cmd_scan)
+    def with_pass(p):
+        p.add_argument("--passphrase-env", help="read the passphrase from this environment variable instead of asking")
+        return p
 
-    p_bench = sub.add_parser("bench", help="执行 7 引擎 C++20 抗量子与比特币混合签名性能基准测试")
-    p_bench.add_argument("--iterations", type=int, default=100, help="每项基准迭代次数")
-    p_bench.add_argument("--skip-slh", action="store_true", help="跳过较耗时的 SLH-DSA 基准")
-    p_bench.set_defaults(func=_cmd_bench)
+    p = with_pass(sub.add_parser("keygen", help="create a key"))
+    p.add_argument("--algorithm", default="ML-DSA-65")
+    p.add_argument("--label", default="")
+    p.set_defaults(fn=cmd_keygen)
+    sub.add_parser("keys", help="list keys").set_defaults(fn=cmd_keys)
 
-    p_demo = sub.add_parser("demo", help="运行混合信封、ML-DSA 签章、三级 PKI 与审计链端到端演练")
-    p_demo.set_defaults(func=_cmd_demo)
+    p = with_pass(sub.add_parser("sign", help="sign a file"))
+    p.add_argument("--key", required=True)
+    p.add_argument("--context", default="")
+    p.add_argument("--out")
+    p.add_argument("file")
+    p.set_defaults(fn=cmd_sign)
 
-    return parser
+    p = sub.add_parser("verify", help="verify a signature")
+    p.add_argument("--key", required=True)
+    p.add_argument("--context", default="")
+    p.add_argument("--signature", required=True)
+    p.add_argument("file")
+    p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("encrypt", help="encrypt a file to a QSENV1 key")
+    p.add_argument("--key", required=True)
+    p.add_argument("--aad", default="")
+    p.add_argument("--out")
+    p.add_argument("file")
+    p.set_defaults(fn=cmd_encrypt)
+
+    p = with_pass(sub.add_parser("decrypt", help="decrypt a .qsenv file"))
+    p.add_argument("--key", required=True)
+    p.add_argument("--out")
+    p.add_argument("file")
+    p.set_defaults(fn=cmd_decrypt)
+
+    p = sub.add_parser("scan", help="find quantum-vulnerable and weak cryptography")
+    p.add_argument("path")
+    p.add_argument("--json")
+    p.set_defaults(fn=cmd_scan)
+
+    p = sub.add_parser("address", help="what a Bitcoin address reveals")
+    p.add_argument("address")
+    p.set_defaults(fn=cmd_address)
+
+    p = sub.add_parser("p2mr", help="build a BIP-360 P2MR output from a script tree in JSON")
+    p.add_argument("tree")
+    p.add_argument("--hrp", default="bc")
+    p.set_defaults(fn=cmd_p2mr)
+
+    p = sub.add_parser("serve", help="run the local web console")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8788)
+    p.add_argument("--allow-remote", action="store_true", help="allow listening on a non-loopback address")
+    p.set_defaults(fn=cmd_serve)
+    return ap
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    return int(args.func(args))
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    return int(args.fn(args) or 0)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

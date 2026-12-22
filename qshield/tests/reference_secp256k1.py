@@ -1,7 +1,7 @@
 """Independent pure-Python secp256k1 reference (affine arithmetic over Python big integers).
 
-Used for cross-validating the C++20 Engine 7 in tests and as a graceful fallback when the DLL
-is not yet compiled. Deliberately simple and NOT constant-time — never use for real funds.
+Used only by the tests, as an independent second implementation to compare the C++ library with.
+Deliberately simple and NOT constant time; never use it for real funds.
 """
 
 from __future__ import annotations

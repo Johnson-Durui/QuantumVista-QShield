@@ -1,6 +1,8 @@
-"""量盾 QShield PQC Enterprise — 纯软件企业级抗量子密码安全与迁移平台."""
+"""QShield: post-quantum cryptography written from scratch in C++20, checked against official test vectors.
 
-__version__ = "2.0.0"
-__product__ = "量盾 QShield PQC Enterprise"
+Research and teaching code. Not audited, not hardened against side channels, not for production.
+"""
 
-__all__ = ["__version__", "__product__"]
+__version__ = "3.0.0"
+
+__all__ = ["__version__"]

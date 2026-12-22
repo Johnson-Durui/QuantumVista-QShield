@@ -45,3 +45,8 @@ htmlcov/
 Thumbs.db
 .vscode/
 .idea/
+
+# Native library built by cpp_core/build_native.py
+qshield/_native/
+# Console files copied in by the build
+qshield/web/
