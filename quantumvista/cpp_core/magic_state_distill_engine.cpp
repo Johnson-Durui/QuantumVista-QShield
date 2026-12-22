@@ -27,16 +27,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-  #include <omp.h>
-#endif
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -149,7 +140,7 @@ QV_API int32_t qv_magic_state_15to1_monte_carlo(
 
         int64_t accepted = 0;
         int64_t logical_fail = 0;
-        #pragma omp parallel for reduction(+:accepted,logical_fail) schedule(static)
+        QV_OMP(omp parallel for reduction(+:accepted,logical_fail) schedule(static))
         for (int32_t t = 0; t < trials_per_point; ++t) {
             FastRng rng(seed ^ (static_cast<uint64_t>(pi + 1) * 0x9e3779b97f4a7c15ULL) ^
                         (static_cast<uint64_t>(t + 1) * 0xbf58476d1ce4e5b9ULL));
@@ -262,7 +253,7 @@ QV_API int32_t qv_color_code_qec_monte_carlo(
         int64_t fail3 = 0;
         int64_t fail5 = 0;
 
-        #pragma omp parallel for reduction(+:fail3,fail5) schedule(static)
+        QV_OMP(omp parallel for reduction(+:fail3,fail5) schedule(static))
         for (int32_t t = 0; t < trials_per_point; ++t) {
             FastRng rng(seed ^ (static_cast<uint64_t>(pi + 17) * 0x9e3779b97f4a7c15ULL) ^
                         (static_cast<uint64_t>(t + 1) * 0x94d049bb133111ebULL));

@@ -11,16 +11,7 @@
 #include <queue>
 #include <utility>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API extern "C" __declspec(dllexport)
-#else
-#define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -429,7 +420,7 @@ QV_API int32_t qv_surface_code_monte_carlo(
     double mwpm_us_sum = 0.0;
     double uf_us_sum = 0.0;
 
-    #pragma omp parallel reduction(+:mwpm_fails,uf_fails,mwpm_us_sum,uf_us_sum)
+    QV_OMP(omp parallel reduction(+:mwpm_fails,uf_fails,mwpm_us_sum,uf_us_sum))
     {
         std::vector<uint8_t> x_err(num_data);
         std::vector<uint8_t> corr_m(num_data);
@@ -437,7 +428,7 @@ QV_API int32_t qv_surface_code_monte_carlo(
         std::vector<int> defects;
         defects.reserve(num_z_stabs);
 
-        #pragma omp for schedule(dynamic, 32)
+        QV_OMP(omp for schedule(dynamic, 32))
         for (int32_t tr = 0; tr < num_trials; ++tr) {
             SplitMix64 rng(seed ^ (0x9e3779b97f4a7c15ULL * static_cast<uint64_t>(tr + 1)));
             for (int q = 0; q < num_data; ++q) {

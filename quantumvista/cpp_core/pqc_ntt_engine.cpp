@@ -5,16 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <array>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API extern "C" __declspec(dllexport)
-#else
-#define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -216,7 +207,7 @@ QV_API int32_t qv_mlkem_batch_poly_mul(
     int32_t* out_batch
 ) {
     if (num_polys <= 0 || !a_batch || !b_batch || !out_batch) return -1;
-    #pragma omp parallel for schedule(static) if(num_polys >= 64)
+    QV_OMP(omp parallel for schedule(static) if(num_polys >= 64))
     for (int32_t p = 0; p < num_polys; ++p) {
         int32_t fa[256], fb[256], fc[256];
         std::memcpy(fa, a_batch + p * 256, 256 * sizeof(int32_t));
@@ -249,7 +240,7 @@ QV_API int32_t qv_mldsa_batch_poly_mul(
     int32_t* out_batch
 ) {
     if (num_polys <= 0 || !a_batch || !b_batch || !out_batch) return -1;
-    #pragma omp parallel for schedule(static) if(num_polys >= 64)
+    QV_OMP(omp parallel for schedule(static) if(num_polys >= 64))
     for (int32_t p = 0; p < num_polys; ++p) {
         int32_t fa[256], fb[256], fc[256];
         std::memcpy(fa, a_batch + p * 256, 256 * sizeof(int32_t));

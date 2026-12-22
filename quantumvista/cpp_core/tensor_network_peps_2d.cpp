@@ -21,16 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API __declspec(dllexport)
-#else
-#define QV_API __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -165,7 +156,7 @@ void solve_2d_tfim_lanczos(
     // Initialize with symmetric positive Z2-even starting vector (all |s> + |~s> symmetric!)
     // Using strictly positive vector guarantees rapid convergence to Perron-Frobenius ground state!
     double inv_n = 1.0 / std::sqrt(static_cast<double>(kDim16));
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int s = 0; s < kDim16; ++s) {
         basis[0][static_cast<size_t>(s)] = inv_n;
     }
@@ -175,7 +166,7 @@ void solve_2d_tfim_lanczos(
         const auto& vj = basis[static_cast<size_t>(j)];
         // Matrix-free H * vj in parallel across all 20 cores!
         double alpha_acc = 0.0;
-        #pragma omp parallel for schedule(static) reduction(+:alpha_acc)
+        QV_OMP(omp parallel for schedule(static) reduction(+:alpha_acc))
         for (int s = 0; s < kDim16; ++s) {
             double val = diag_zz[static_cast<size_t>(s)] * vj[static_cast<size_t>(s)];
             double x_sum = 0.0;
@@ -192,12 +183,12 @@ void solve_2d_tfim_lanczos(
         double prev_b = (j > 0) ? betas[static_cast<size_t>(j - 1)] : 0.0;
         if (j > 0) {
             const auto& vprev = basis[static_cast<size_t>(j - 1)];
-            #pragma omp parallel for schedule(static)
+            QV_OMP(omp parallel for schedule(static))
             for (int s = 0; s < kDim16; ++s) {
                 w[static_cast<size_t>(s)] -= alpha_acc * vj[static_cast<size_t>(s)] + prev_b * vprev[static_cast<size_t>(s)];
             }
         } else {
-            #pragma omp parallel for schedule(static)
+            QV_OMP(omp parallel for schedule(static))
             for (int s = 0; s < kDim16; ++s) {
                 w[static_cast<size_t>(s)] -= alpha_acc * vj[static_cast<size_t>(s)];
             }
@@ -207,14 +198,14 @@ void solve_2d_tfim_lanczos(
         for (int k = 0; k <= j; ++k) {
             const auto& vk = basis[static_cast<size_t>(k)];
             double dot = 0.0;
-            #pragma omp parallel for schedule(static) reduction(+:dot)
+            QV_OMP(omp parallel for schedule(static) reduction(+:dot))
             for (int s = 0; s < kDim16; ++s) dot += vk[static_cast<size_t>(s)] * w[static_cast<size_t>(s)];
-            #pragma omp parallel for schedule(static)
+            QV_OMP(omp parallel for schedule(static))
             for (int s = 0; s < kDim16; ++s) w[static_cast<size_t>(s)] -= dot * vk[static_cast<size_t>(s)];
         }
 
         double n2 = 0.0;
-        #pragma omp parallel for schedule(static) reduction(+:n2)
+        QV_OMP(omp parallel for schedule(static) reduction(+:n2))
         for (int s = 0; s < kDim16; ++s) n2 += w[static_cast<size_t>(s)] * w[static_cast<size_t>(s)];
         double b_j = std::sqrt(n2);
         betas[static_cast<size_t>(j)] = b_j;
@@ -222,7 +213,7 @@ void solve_2d_tfim_lanczos(
         if (j + 1 < m) {
             double inv_b = 1.0 / b_j;
             auto& vnext = basis[static_cast<size_t>(j + 1)];
-            #pragma omp parallel for schedule(static)
+            QV_OMP(omp parallel for schedule(static))
             for (int s = 0; s < kDim16; ++s) vnext[static_cast<size_t>(s)] = w[static_cast<size_t>(s)] * inv_b;
         }
     }
@@ -243,7 +234,7 @@ void solve_2d_tfim_lanczos(
 
     // Reconstruct ground state |psi_0> = sum_k evecs[k, 0] * basis[k]
     out_gs.assign(kDim16, 0.0);
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int s = 0; s < kDim16; ++s) {
         double acc = 0.0;
         for (int k = 0; k < used; ++k) {
@@ -254,7 +245,7 @@ void solve_2d_tfim_lanczos(
 
     // Exact residual ||H |psi_0> - E_0 |psi_0>||_2
     double res2 = 0.0;
-    #pragma omp parallel for schedule(static) reduction(+:res2)
+    QV_OMP(omp parallel for schedule(static) reduction(+:res2))
     for (int s = 0; s < kDim16; ++s) {
         double hv = diag_zz[static_cast<size_t>(s)] * out_gs[static_cast<size_t>(s)];
         double xs = 0.0;
@@ -320,7 +311,7 @@ QV_API int32_t qv_2d_ising_4x4_phase_transition_lanczos(
     std::vector<double> mz2_tbl(kDim16, 0.0);
     std::vector<double> diag_z0z10(kDim16, 0.0);
 
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int s = 0; s < kDim16; ++s) {
         double ez = 0.0;
         for (const auto& e : edges) {
@@ -360,7 +351,7 @@ QV_API int32_t qv_2d_ising_4x4_phase_transition_lanczos(
         out_gap_e1_e0[k] = e1 - e0;
 
         double mz2 = 0.0, mx = 0.0, corr = 0.0;
-        #pragma omp parallel for schedule(static) reduction(+:mz2, mx, corr)
+        QV_OMP(omp parallel for schedule(static) reduction(+:mz2, mx, corr))
         for (int s = 0; s < kDim16; ++s) {
             double p = gs[static_cast<size_t>(s)] * gs[static_cast<size_t>(s)];
             mz2 += p * mz2_tbl[static_cast<size_t>(s)];

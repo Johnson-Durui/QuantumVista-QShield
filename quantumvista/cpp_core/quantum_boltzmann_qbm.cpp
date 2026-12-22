@@ -25,16 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-  #include <omp.h>
-#endif
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 

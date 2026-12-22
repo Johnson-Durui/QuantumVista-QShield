@@ -1,16 +1,12 @@
-// ============================================================================
-// QuantumVista Cloud v4.6 — C++20 Matrix Product Operator (MPO / MPDO) Noisy Simulator
-// ============================================================================
-// Breaks the 2^n x 2^n exact density-matrix memory wall (10-12 qubits) by representing
-// the mixed state rho in Liouville-space vectorized Matrix Product Operator form:
-//   - Physical index s in {0=(0,0), 1=(0,1), 2=(1,0), 3=(1,1)} per site
-//   - Exact 1Q unitary superoperators (U \otimes U*) and Kraus noise channels
-//     (Depolarizing + T1 Amplitude Damping + T_phi Pure Dephasing; Virtual-Z noiseless)
-//   - Exact 2Q nearest-neighbor superoperators (CX / CZ / RZZ) with pre-SVD noise
-//     absorption and Complex One-Sided Jacobi SVD truncation to chi_max
-//   - Exact O(n * chi^2) Trace Tr(rho), local <Z_q>, correlators <Z_q Z_{q+1}>,
-//     and exact O(n * chi^3) Purity Tr(rho^2) = <vec(rho) | vec(rho)>
-// ============================================================================
+// Noisy circuits as a matrix product operator (MPO): the density matrix is a
+// vector in Liouville space with local dimension 4 per qubit, s = 2 r + c for
+// the row and column bits of that qubit. Gates are applied as U (x) conj(U);
+// noise channels are those of density_matrix_engine.cpp (one-qubit
+// depolarizing, two-qubit 15-Pauli depolarizing, T1 and dephasing; RZ carries
+// no noise). Two-qubit gates must act on neighbouring qubits; after each one
+// the bond is cut back to chi_max singular values (the discarded weight is
+// summed in the truncation error). Without truncation the result equals the
+// density-matrix engine (tests/test_density_matrix_exact.py checks it).
 
 #include <algorithm>
 #include <cmath>
@@ -18,12 +14,8 @@
 #include <cstdint>
 #include <numeric>
 #include <vector>
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
+#include "qv_gates.h"
 
 namespace {
 
@@ -271,7 +263,7 @@ struct NoisyMpoState {
     void apply_2q_nn_noisy(
         int q,
         const cd G[16],
-        double p_depol_each,
+        double p_depol_2q,
         double gamma_t1,
         double damp_off
     ) {
@@ -299,28 +291,18 @@ struct NoisyMpoState {
             }
         }
 
-        // Build local noise 4x4 superoperator N_loc = T1Tphi * Depol
-        const double keep_d = 1.0 - (2.0 / 3.0) * p_depol_each;
-        const double mix_d = (2.0 / 3.0) * p_depol_each;
-        const double off_d = 1.0 - (4.0 / 3.0) * p_depol_each;
+        // Two-qubit depolarizing channel (15 Paulis, error probability p_depol_2q) on the local 4x4 block,
+        // then amplitude damping and dephasing on each of the two qubits.
+        const double lam_2q = 1.0 - p_depol_2q * 16.0 / 15.0;
         const double keep11 = 1.0 - gamma_t1;
         const double off_t = std::sqrt(std::max(0.0, keep11)) * damp_off;
-        const bool has_noise = (p_depol_each > 0.0) || (gamma_t1 > 0.0) || (damp_off < 1.0 - 1e-15);
+        const bool has_relax = (gamma_t1 > 0.0) || (damp_off < 1.0);
 
         auto apply_local_noise_vec = [&](cd vec[4]) {
-            if (p_depol_each > 0.0) {
-                const cd a0 = vec[0], a3 = vec[3];
-                vec[0] = keep_d * a0 + mix_d * a3;
-                vec[3] = mix_d * a0 + keep_d * a3;
-                vec[1] *= off_d;
-                vec[2] *= off_d;
-            }
-            if (gamma_t1 > 0.0 || damp_off < 1.0 - 1e-15) {
-                vec[0] += gamma_t1 * vec[3];
-                vec[3] *= keep11;
-                vec[1] *= off_t;
-                vec[2] *= off_t;
-            }
+            vec[0] += gamma_t1 * vec[3];
+            vec[3] *= keep11;
+            vec[1] *= off_t;
+            vec[2] *= off_t;
         };
 
         // 2. Apply G * M * G^dag + local noise on both qubits, reshape to (dl*4) x (4*dr)
@@ -363,6 +345,11 @@ struct NoisyMpoState {
                         M_out[r * 4 + c] = acc;
                     }
                 }
+                if (p_depol_2q > 0.0) {
+                    const cd tr = M_out[0] + M_out[5] + M_out[10] + M_out[15];
+                    for (int e = 0; e < 16; ++e) M_out[e] *= lam_2q;
+                    for (int e = 0; e < 4; ++e) M_out[e * 5] += (1.0 - lam_2q) * 0.25 * tr;
+                }
                 // Pack back into local 4x4 table P[s0, s1]
                 cd P[16];
                 for (int r0 = 0; r0 < 2; ++r0) {
@@ -376,8 +363,8 @@ struct NoisyMpoState {
                         }
                     }
                 }
-                // Apply local noise channel on qubit left (s0) and qubit right (s1)
-                if (has_noise) {
+                // Relaxation on qubit left (s0) and qubit right (s1)
+                if (has_relax) {
                     for (int s1 = 0; s1 < 4; ++s1) {
                         cd col[4] = {P[0 * 4 + s1], P[1 * 4 + s1], P[2 * 4 + s1], P[3 * 4 + s1]};
                         apply_local_noise_vec(col);
@@ -583,9 +570,9 @@ struct NoisyMpoState {
 
 }  // namespace
 
-// Run 1D Noisy MPO Tensor-Network Circuit
-// op_codes: 1=X, 2=Y, 3=Z, 4=H, 5=S, 6=SDG, 7=T, 8=TDG, 9=SX, 10=RX, 11=RY, 12=RZ,
-//           20=CX(q0->q1), 21=CZ(q0,q1), 24=RZZ(q0,q1,theta)
+// Noisy circuit on n qubits (2 <= n <= 128) as an MPO with bond dimension <= chi_max (1..64).
+// op_codes: 1=X, 2=Y, 3=Z, 4=H, 5=S, 6=SDG, 7=T, 8=TDG, 9=SX, 10=RX, 11=RY, 12=RZ (one qubit q0, q1 = -1),
+//           20=CX(control q0, target q1), 21=CZ(q0, q1), 24=RZZ(q0, q1, theta); two-qubit gates need |q0 - q1| = 1.
 QV_API int32_t qv_mpo_run_noisy_circuit(
     int32_t num_qubits,
     int32_t chi_max,
@@ -608,27 +595,31 @@ QV_API int32_t qv_mpo_run_noisy_circuit(
     double* out_purity,        // [1]
     double* out_trunc_error    // [1]
 ) {
-    if (!op_codes || !q0 || !q1 || !theta || !out_z_exp || !out_zz_exp || !out_op_entropy ||
-        !out_bond_dims || !out_trace || !out_purity || !out_trunc_error ||
-        num_qubits < 2 || num_qubits > 128 || chi_max < 1 || chi_max > 64) {
-        return -1;
+    if (!out_z_exp || !out_zz_exp || !out_op_entropy || !out_bond_dims || !out_trace || !out_purity ||
+        !out_trunc_error || num_qubits < 2 || num_qubits > 128 || chi_max < 1 || chi_max > 64 || num_ops < 0) {
+        return QV_ERR_ARG;
+    }
+    if (num_ops > 0 && (!op_codes || !q0 || !q1 || !theta)) return QV_ERR_ARG;
+    if (!qv::prob_ok(p_depol_1q) || !qv::prob_ok(p_depol_2q) || !qv::finite(t1_us) || !qv::finite(t2_us) ||
+        !qv::finite(gate_1q_ns) || !qv::finite(gate_2q_ns) || gate_1q_ns < 0.0 || gate_2q_ns < 0.0) {
+        return QV_ERR_ARG;
+    }
+    for (int32_t k = 0; k < num_ops; ++k) {
+        const int32_t op = op_codes[k];
+        if (!qv::finite(theta[k])) return QV_ERR_ARG;
+        if (op == 20 || op == 21 || op == 24) {
+            if (!qv::in_range(q0[k], num_qubits) || !qv::in_range(q1[k], num_qubits)) return QV_ERR_QUBIT;
+            if (std::abs(q0[k] - q1[k]) != 1) return QV_ERR_QUBIT;  // only neighbouring qubits
+        } else if (op >= 1 && op <= 12) {
+            if (!qv::in_range(q0[k], num_qubits) || q1[k] != -1) return QV_ERR_QUBIT;
+        } else {
+            return QV_ERR_GATE;
+        }
     }
 
-    auto compute_t1_tphi = [&](double dt_ns, double& g1, double& d_off) {
-        g1 = 0.0;
-        d_off = 1.0;
-        if (dt_ns <= 0.0 || t1_us <= 0.0) return;
-        const double dt_us = dt_ns * 1e-3;
-        g1 = 1.0 - std::exp(-dt_us / t1_us);
-        if (t2_us > 0.0) {
-            const double r_phi = std::max(0.0, (1.0 / t2_us) - 0.5 / t1_us);
-            d_off = std::exp(-dt_us * r_phi);
-        }
-    };
-
-    double g1_1q = 0.0, doff_1q = 1.0, g1_2q = 0.0, doff_2q = 1.0;
-    compute_t1_tphi(gate_1q_ns, g1_1q, doff_1q);
-    compute_t1_tphi(gate_2q_ns, g1_2q, doff_2q);
+    double g1_1q, doff_1q, g1_2q, doff_2q;
+    qv::relaxation_factors(gate_1q_ns, t1_us, t2_us, g1_1q, doff_1q);
+    qv::relaxation_factors(gate_2q_ns, t1_us, t2_us, g1_2q, doff_2q);
 
     NoisyMpoState mpo(num_qubits, chi_max);
 
@@ -639,9 +630,6 @@ QV_API int32_t qv_mpo_run_noisy_circuit(
         const double ang = theta[k];
 
         if (op == 20 || op == 21 || op == 24) {
-            if (a < 0 || a >= num_qubits || b < 0 || b >= num_qubits || std::abs(a - b) != 1) {
-                return -2;
-            }
             const int left = std::min(a, b);
             cd G[16] = {};
             if (op == 20) {
@@ -660,9 +648,8 @@ QV_API int32_t qv_mpo_run_noisy_circuit(
                 const cd ep(std::cos(0.5 * ang), std::sin(0.5 * ang));
                 G[0] = em; G[5] = ep; G[10] = ep; G[15] = em;
             }
-            mpo.apply_2q_nn_noisy(left, G, 0.5 * p_depol_2q, g1_2q, doff_2q);
+            mpo.apply_2q_nn_noisy(left, G, p_depol_2q, g1_2q, doff_2q);
         } else {
-            if (a < 0 || a >= num_qubits) return -3;
             cd u[4] = {1.0, 0.0, 0.0, 1.0};
             if (op == 1) { u[0] = 0; u[1] = 1; u[2] = 1; u[3] = 0; }
             else if (op == 2) { u[0] = 0; u[1] = cd(0, -1); u[2] = cd(0, 1); u[3] = 0; }
@@ -698,5 +685,6 @@ QV_API int32_t qv_mpo_run_noisy_circuit(
         out_op_entropy[i] = mpo.op_entropy[static_cast<size_t>(i)];
         out_bond_dims[i] = mpo.sites[static_cast<size_t>(i)].dr;
     }
-    return 0;
+    if (!std::isfinite(*out_trace) || !std::isfinite(*out_purity)) return QV_ERR_NUMERIC;
+    return QV_OK;
 }

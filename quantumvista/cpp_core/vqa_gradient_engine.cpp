@@ -7,16 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API extern "C" __declspec(dllexport)
-#else
-#define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -194,12 +185,12 @@ QV_API int32_t qv_vqa_energy_and_grad(
     if (out_energy) *out_energy = e0;
 
     if (out_grad) {
-        #pragma omp parallel
+        QV_OMP(omp parallel)
         {
             std::vector<double> local_p(params, params + n_params);
             std::vector<double> re, im;
 
-            #pragma omp for schedule(static)
+            QV_OMP(omp for schedule(static))
             for (int j = 0; j < n_params; ++j) {
                 double orig = local_p[j];
                 local_p[j] = orig + HALF_PI;

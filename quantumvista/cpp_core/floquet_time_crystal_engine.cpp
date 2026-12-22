@@ -27,16 +27,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-  #include <omp.h>
-#endif
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -63,7 +54,7 @@ void apply_global_rx_12q(int n_q, double theta, std::vector<double>& re, std::ve
     for (int q = 0; q < n_q; ++q) {
         const size_t bit = static_cast<size_t>(1U) << static_cast<unsigned>(q);
         const size_t step = bit << 1;
-        #pragma omp parallel for schedule(static)
+        QV_OMP(omp parallel for schedule(static))
         for (int64_t base = 0; base < static_cast<int64_t>(dim); base += static_cast<int64_t>(step)) {
             for (size_t k = 0; k < bit; ++k) {
                 const size_t i0 = static_cast<size_t>(base) + k;
@@ -92,7 +83,7 @@ void run_single_floquet_instance(
     // Precompute exact diagonal Floquet phase cos/sin for exp(-i * (sum J_i/2 Z_i Z_{i+1} + sum h_i/2 Z_i))
     std::vector<double> diag_c(dim, 1.0);
     std::vector<double> diag_s(dim, 0.0);
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int64_t idx = 0; idx < static_cast<int64_t>(dim); ++idx) {
         const uint32_t m = static_cast<uint32_t>(idx);
         double phi = 0.0;
@@ -124,7 +115,7 @@ void run_single_floquet_instance(
         // Step 1: Imperfect global spin-flip Rx(pi * (1 - eps))
         apply_global_rx_12q(n_q, theta_x, re, im);
         // Step 2: Disordered Ising ZZ + longitudinal Z disorder phase
-        #pragma omp parallel for schedule(static)
+        QV_OMP(omp parallel for schedule(static))
         for (int64_t idx = 0; idx < static_cast<int64_t>(dim); ++idx) {
             const double r = re[static_cast<size_t>(idx)];
             const double m = im[static_cast<size_t>(idx)];
@@ -137,7 +128,7 @@ void run_single_floquet_instance(
         double acc = 0.0;
         const int q_lo = 2;
         const int q_hi = n_q - 2;
-        #pragma omp parallel for reduction(+:acc) schedule(static)
+        QV_OMP(omp parallel for reduction(+:acc) schedule(static))
         for (int64_t idx = 0; idx < static_cast<int64_t>(dim); ++idx) {
             const double p = re[static_cast<size_t>(idx)] * re[static_cast<size_t>(idx)] +
                              im[static_cast<size_t>(idx)] * im[static_cast<size_t>(idx)];

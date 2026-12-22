@@ -24,16 +24,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API __declspec(dllexport)
-#else
-#define QV_API __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -133,7 +124,7 @@ Cpx permanent_glynn_omp(const Cpx* a, int n) {
     double total_re = 0.0;
     double total_im = 0.0;
 
-    #pragma omp parallel for schedule(static) reduction(+:total_re, total_im) if(chunk_bits > 0)
+    QV_OMP(omp parallel for schedule(static) reduction(+:total_re, total_im) if(chunk_bits > 0))
     for (int chunk = 0; chunk < num_chunks; ++chunk) {
         // Columns 1..(n-1) have signs controlled by bit mask:
         // bits [0 .. inner_bits-1] vary via Gray code; bits [inner_bits .. free_bits-1] = chunk.

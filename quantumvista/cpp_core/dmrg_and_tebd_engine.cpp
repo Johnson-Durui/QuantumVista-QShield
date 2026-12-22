@@ -21,12 +21,7 @@
 #include <cstdint>
 #include <numeric>
 #include <vector>
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 

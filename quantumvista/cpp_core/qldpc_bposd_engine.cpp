@@ -11,16 +11,7 @@
 #include <cstdint>
 #include <numeric>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API extern "C" __declspec(dllexport)
-#else
-#define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -271,7 +262,7 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
     int32_t bp_ok_cnt = 0;
     double total_decode_ns = 0.0;
 
-    #pragma omp parallel reduction(+:block_fails,bp_ok_cnt,total_decode_ns)
+    QV_OMP(omp parallel reduction(+:block_fails,bp_ok_cnt,total_decode_ns))
     {
         std::vector<uint8_t> err(num_vars, uint8_t{0});
         std::vector<uint8_t> syn(num_checks, uint8_t{0});
@@ -280,7 +271,7 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
         std::vector<double> r_c2v(code.num_edges, 0.0);
         std::vector<double> post_llr(num_vars, 0.0);
 
-        #pragma omp for schedule(dynamic, 32)
+        QV_OMP(omp for schedule(dynamic, 32))
         for (int trial = 0; trial < num_trials; ++trial) {
             SplitMix64LDPC rng(seed ^ (static_cast<uint64_t>(trial + 1) * 0x9e3779b97f4a7c15ULL));
 

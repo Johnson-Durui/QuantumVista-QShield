@@ -21,16 +21,7 @@
 #include <complex>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-  #include <omp.h>
-#endif
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -304,7 +295,7 @@ QV_API int32_t qv_randomized_compiling_depth_bench(
     double p_id_x[4];
     for (int i = 0; i < 4; ++i) p_id_x[i] = std::max(0.0, rho_id_x[i * 4 + i].real());
 
-    #pragma omp parallel for schedule(dynamic) if(num_depths >= 2)
+    QV_OMP(omp parallel for schedule(dynamic) if(num_depths >= 2))
     for (int32_t di = 0; di < num_depths; ++di) {
         const int32_t d = depths[di];
 

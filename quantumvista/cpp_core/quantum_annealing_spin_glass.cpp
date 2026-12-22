@@ -23,16 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API __declspec(dllexport)
-#else
-#define QV_API __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -269,7 +260,7 @@ QV_API int32_t qv_quantum_annealing_cd_12q_benchmark(
     constexpr double t_grid[7] = {0.4, 0.7, 1.0, 1.6, 2.5, 4.0, 7.0};
     double max_nerr = 0.0;
 
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int i = 0; i < 7; ++i) {
         out_times[i] = t_grid[i];
         double p_ad = 0.0, ar_ad = 0.0, ne_ad = 0.0;
@@ -280,7 +271,7 @@ QV_API int32_t qv_quantum_annealing_cd_12q_benchmark(
         out_prob_cd[i] = p_cd;
         out_ar_ad[i] = ar_ad;
         out_ar_cd[i] = ar_cd;
-        #pragma omp critical
+        QV_OMP(omp critical)
         {
             max_nerr = std::max(max_nerr, std::max(ne_ad, ne_cd));
         }

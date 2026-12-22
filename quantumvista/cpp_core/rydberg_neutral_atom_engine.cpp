@@ -35,16 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-  #include <omp.h>
-#endif
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -82,7 +73,7 @@ void precompute_vdw_energies(
         }
     }
 
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int64_t idx = 0; idx < static_cast<int64_t>(dim); ++idx) {
         const uint32_t mask = static_cast<uint32_t>(idx);
         n_exc[static_cast<size_t>(idx)] = popcnt32(mask);
@@ -108,7 +99,7 @@ void apply_global_rx(int n_atoms, double theta, std::vector<double>& re, std::ve
     for (int q = 0; q < n_atoms; ++q) {
         const size_t bit = static_cast<size_t>(1U) << static_cast<unsigned>(q);
         const size_t step = bit << 1;
-        #pragma omp parallel for schedule(static)
+        QV_OMP(omp parallel for schedule(static))
         for (int64_t base = 0; base < static_cast<int64_t>(dim); base += static_cast<int64_t>(step)) {
             for (size_t k = 0; k < bit; ++k) {
                 const size_t i0 = static_cast<size_t>(base) + k;
@@ -136,7 +127,7 @@ void apply_diagonal_phase(
     std::vector<double>& im
 ) {
     const int64_t dim = static_cast<int64_t>(re.size());
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int64_t idx = 0; idx < dim; ++idx) {
         const double e = vdw_e[static_cast<size_t>(idx)] - delta * static_cast<double>(n_exc[static_cast<size_t>(idx)]);
         const double phi = -e * dt;

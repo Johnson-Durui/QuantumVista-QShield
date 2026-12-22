@@ -31,16 +31,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-  #include <omp.h>
-#endif
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -62,7 +53,7 @@ void apply_xy_hopping_bond(
     const double c = std::cos(theta);
     const double s = std::sin(theta);
 
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int64_t idx = 0; idx < static_cast<int64_t>(dim); ++idx) {
         const size_t m = static_cast<size_t>(idx);
         // Visit each (01, 10) pair exactly once: bit qa == 0 and bit qb == 1
@@ -89,7 +80,7 @@ void apply_onsite_hubbard_u(
 ) {
     if (std::abs(u_val) < 1e-12) return;
     const int64_t dim = static_cast<int64_t>(re.size());
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int64_t idx = 0; idx < dim; ++idx) {
         const int nd = doublon_count[static_cast<size_t>(idx)];
         if (nd == 0) continue;

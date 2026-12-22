@@ -12,16 +12,7 @@
 #include <limits>
 #include <utility>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API extern "C" __declspec(dllexport)
-#else
-#define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -339,7 +330,7 @@ QV_API int32_t qv_spacetime_qec_monte_carlo(
     int64_t total_defects = 0;
     double total_decode_ns = 0.0;
 
-    #pragma omp parallel reduction(+:total_fails,total_defects,total_decode_ns)
+    QV_OMP(omp parallel reduction(+:total_fails,total_defects,total_decode_ns))
     {
         std::vector<uint8_t> cum_x(num_data);
         std::vector<uint8_t> prev_syn(num_z_stabs);
@@ -347,7 +338,7 @@ QV_API int32_t qv_spacetime_qec_monte_carlo(
         std::vector<Defect3D> defects;
         defects.reserve(64);
 
-        #pragma omp for schedule(dynamic, 64)
+        QV_OMP(omp for schedule(dynamic, 64))
         for (int trial = 0; trial < num_trials; ++trial) {
             SplitMix64ST rng(seed ^ (static_cast<uint64_t>(trial + 1) * 0x9e3779b97f4a7c15ULL));
             std::fill(cum_x.begin(), cum_x.end(), uint8_t{0});
@@ -425,7 +416,7 @@ QV_API int32_t qv_circuit_level_qec_monte_carlo(
     int64_t total_defects = 0;
     double total_decode_ns = 0.0;
 
-    #pragma omp parallel reduction(+:total_fails,total_defects,total_decode_ns)
+    QV_OMP(omp parallel reduction(+:total_fails,total_defects,total_decode_ns))
     {
         std::vector<uint8_t> cum_x(num_data);
         std::vector<uint8_t> prev_syn(num_z_stabs);
@@ -433,7 +424,7 @@ QV_API int32_t qv_circuit_level_qec_monte_carlo(
         std::vector<Defect3D> defects;
         defects.reserve(64);
 
-        #pragma omp for schedule(dynamic, 64)
+        QV_OMP(omp for schedule(dynamic, 64))
         for (int trial = 0; trial < num_trials; ++trial) {
             SplitMix64ST rng(seed ^ (static_cast<uint64_t>(trial + 1) * 0xbf58476d1ce4e5b9ULL));
             std::fill(cum_x.begin(), cum_x.end(), uint8_t{0});

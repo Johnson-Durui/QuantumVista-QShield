@@ -27,16 +27,7 @@
 #include <complex>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-  #include <omp.h>
-#endif
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -180,7 +171,7 @@ QV_API int32_t qv_bosonic_gkp_cat_wigner_and_qec(
     const double x_max = qp_limit + 9.0;
     const double dx = (2.0 * x_max) / static_cast<double>(kFineN - 1);
     std::vector<std::complex<double>> psi_tab(static_cast<size_t>(kFineN));
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int i = 0; i < kFineN; ++i) {
         const double x = -x_max + static_cast<double>(i) * dx;
         psi_tab[static_cast<size_t>(i)] = eval_psi_from_fock(x, c_n);
@@ -201,7 +192,7 @@ QV_API int32_t qv_bosonic_gkp_cat_wigner_and_qec(
     const double y_max = 7.5;
     const double dy = (2.0 * y_max) / static_cast<double>(kIntY - 1);
 
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int iq = 0; iq < grid_n; ++iq) {
         const double q = -qp_limit + static_cast<double>(iq) * dq;
         // Precompute integrand kernel f(y) = psi*(q + y) * psi(q - y) for this q slice

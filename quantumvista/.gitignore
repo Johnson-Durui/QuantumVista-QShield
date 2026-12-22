@@ -21,7 +21,11 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Native C++20 intermediate build artifacts (prebuilt cpp_core/*.dll is kept)
+# Native library built by cpp_core/build_native.py (never committed) and its intermediates
+quantumvista/_native/
+cpp_core/*.dll
+cpp_core/*.so
+cpp_core/*.dylib
 *.obj
 *.o
 *.exp

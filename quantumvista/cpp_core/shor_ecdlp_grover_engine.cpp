@@ -36,16 +36,8 @@
 
 #if defined(_MSC_VER) || defined(__AVX2__)
 #include <immintrin.h>
-#endif
+#include "qv_common.h"
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API __declspec(dllexport)
-#else
-#define QV_API __attribute__((visibility("default")))
 #endif
 
 namespace {
@@ -335,7 +327,7 @@ void apply_hadamard_all_qubits(std::vector<double>& re, std::vector<double>& im,
 #if defined(__AVX2__)
         if (half >= 4) {
             const __m256d v_scale = _mm256_set1_pd(kInvSqrt2);
-            #pragma omp parallel for schedule(static) if(dim >= 16384)
+            QV_OMP(omp parallel for schedule(static) if(dim >= 16384))
             for (int32_t base = 0; base < dim; base += step) {
                 double* re_ptr = re.data() + base;
                 double* im_ptr = im.data() + base;
@@ -632,7 +624,7 @@ QV_API int32_t qv_shor_ecdlp_statevector(
         }
 
         const int32_t ctrl_mask = 1 << ctrl_bit;
-        #pragma omp parallel for schedule(static) if(dim_m2 >= 256)
+        QV_OMP(omp parallel for schedule(static) if(dim_m2 >= 256))
         for (int32_t c_idx = 0; c_idx < dim_m2; ++c_idx) {
             if ((c_idx & ctrl_mask) == 0) continue;
             std::vector<double> tmp_re(static_cast<size_t>(p_dim));
@@ -667,7 +659,7 @@ QV_API int32_t qv_shor_ecdlp_statevector(
 
     // 3. Apply exact 2D Inverse Quantum Fourier Transform (QFT_{2^m}^dag x QFT_{2^m}^dag)
     //    across every active point-register branch in parallel
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int32_t pt_i = 0; pt_i < group_order; ++pt_i) {
         std::vector<double> line_re(static_cast<size_t>(dim_m));
         std::vector<double> line_im(static_cast<size_t>(dim_m));
@@ -908,7 +900,7 @@ QV_API int32_t qv_grover_pow_preimage(
 
     for (int32_t iter = 1; iter <= max_iterations; ++iter) {
         // 1. Phase Oracle O_f: |x> -> (-1)^{f(x)} |x>
-        #pragma omp parallel for schedule(static) if(search_n >= 16384)
+        QV_OMP(omp parallel for schedule(static) if(search_n >= 16384))
         for (int32_t x = 0; x < search_n; ++x) {
             if (is_target[static_cast<size_t>(x)] != 0) {
                 sv_re[static_cast<size_t>(x)] = -sv_re[static_cast<size_t>(x)];
@@ -918,7 +910,7 @@ QV_API int32_t qv_grover_pow_preimage(
 
         // 2. Grover Diffusion D = H^{otimes n} (2|0><0| - I) H^{otimes n}
         apply_hadamard_all_qubits(sv_re, sv_im, n_qubits);
-        #pragma omp parallel for schedule(static) if(search_n >= 16384)
+        QV_OMP(omp parallel for schedule(static) if(search_n >= 16384))
         for (int32_t x = 1; x < search_n; ++x) {
             sv_re[static_cast<size_t>(x)] = -sv_re[static_cast<size_t>(x)];
             sv_im[static_cast<size_t>(x)] = -sv_im[static_cast<size_t>(x)];

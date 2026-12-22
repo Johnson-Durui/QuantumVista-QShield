@@ -65,81 +65,76 @@ def _ensure_utf8() -> None:
         sys.stdout.reconfigure(encoding="utf-8")
 
 
-EXPECTED_CPP20_SYMBOLS: List[str] = [
-    "qv_sv_run_circuit",
-    "qv_stab_run_shots",
-    "qv_mps_run_circuit",
-    "qv_mlkem_batch_poly_mul",
-    "qv_surface_code_monte_carlo",
-    "qv_spacetime_qec_monte_carlo",
-    "qv_qldpc_bposd_monte_carlo",
-    "qv_dm_run_noisy_circuit",
-    "qv_vqa_optimize_vqe_adam",
-    "qv_mpo_run_noisy_circuit",
-    "qv_pauli_twirl_ptm_analyze",
-    "qv_tebd_spin_chain_dynamics",
-    "qv_lanczos_pauli_fci",
-    "qv_magic_state_15to1_monte_carlo",
-    "qv_bosonic_gkp_cat_wigner_and_qec",
-    "qv_rydberg_udmis_evolve",
-    "qv_fermi_hubbard_12q_mott_quench",
-    "qv_floquet_discrete_time_crystal_12q",
-    "qv_quantum_gibbs_tfd_and_qbm",
-    "qv_photonic_boson_sampling_benchmark",
-    "qv_majorana_topological_braiding_benchmark",
-    "qv_2d_ising_4x4_phase_transition_lanczos",
-    "qv_lih_8q_uccsd_fci_pes_benchmark",
-    "qv_soft_iq_llr_qec_decoder_benchmark",
-    "qv_quantum_annealing_cd_12q_benchmark",
-    "qv_shor_ecdlp_statevector",
-]
+def _self_checks() -> List[Dict[str, Any]]:
+    """A few computations with known answers, each a few milliseconds."""
+    import math
 
-EXTRA_CRYPTANALYSIS_SYMBOLS: List[str] = [
-    "qv_ec_affine_scalar_mul",
-    "qv_grover_pow_preimage",
-    "qv_ftqc_bitcoin_resource_estimate",
-]
+    import numpy as np
+
+    from .simulators.cpp_engine import run_density_matrix_cpp, run_stabilizer_shots_cpp, run_statevector_cpp
+
+    checks: List[Dict[str, Any]] = []
+
+    def add(name: str, fn) -> None:
+        try:
+            err = float(fn())
+            checks.append({"check": name, "max_error": float(f"{err:.3e}"), "ok": err < 1e-10})
+        except Exception as exc:  # report, do not hide
+            checks.append({"check": name, "error": str(exc), "ok": False})
+
+    def bell() -> float:
+        sv = run_statevector_cpp(QuantumCircuit(2).h(0).cx(0, 1))
+        psi = sv["re"] + 1j * sv["im"]
+        return float(np.max(np.abs(psi - np.array([1, 0, 0, 1]) / math.sqrt(2))))
+
+    def qft() -> float:
+        n, x = 4, 5
+        qc = QuantumCircuit(n)
+        qc.x(0).x(2)
+        for j in reversed(range(n)):
+            qc.h(j)
+            for k in reversed(range(j)):
+                qc.cp(math.pi / 2 ** (j - k), k, j)
+        for q in range(n // 2):
+            qc.swap(q, n - 1 - q)
+        sv = run_statevector_cpp(qc)
+        ref = np.exp(2j * np.pi * x * np.arange(1 << n) / (1 << n)) / math.sqrt(1 << n)
+        return float(np.max(np.abs(sv["re"] + 1j * sv["im"] - ref)))
+
+    def toffoli_dm() -> float:
+        r = run_density_matrix_cpp(QuantumCircuit(3).h(0).h(1).ccx(0, 1, 2), p_depol_1q=0, p_depol_2q=0,
+                                   t1_us=0, t2_us=0, gate_1q_ns=0, gate_2q_ns=0)
+        return abs(1.0 - float(r["state_fidelity_vs_ideal"]))
+
+    def ghz_stabilizer() -> float:
+        ops = [("h", 0, -1), ("cx", 0, 1), ("cx", 1, 2), ("measure", 0, -1), ("measure", 1, -1), ("measure", 2, -1)]
+        s = run_stabilizer_shots_cpp(3, ops, shots=200, seed=7)["samples"]
+        return float(np.mean((s[:, 0] != s[:, 1]) | (s[:, 1] != s[:, 2])))
+
+    add("Bell state amplitudes (state vector)", bell)
+    add("4-qubit textbook QFT of |5> (state vector)", qft)
+    add("Toffoli fidelity without noise (density matrix)", toffoli_dm)
+    add("GHZ outcomes all equal (stabilizer)", ghz_stabilizer)
+    return checks
 
 
 def run_doctor_check() -> Dict[str, Any]:
-    """Verify native 26-engine C++20 DLL symbol exports, SIMD/OpenMP flags, bridge, and React dist."""
-    repo_root = Path(__file__).resolve().parents[1]
-    info = cpp_core_info()
-    cpp_files = sorted(p.name for p in (repo_root / "cpp_core").glob("*.cpp"))
-    present_syms = [s for s in EXPECTED_CPP20_SYMBOLS if _CORE.lib is not None and hasattr(_CORE.lib, s)]
-    missing_syms = [s for s in EXPECTED_CPP20_SYMBOLS if s not in present_syms]
-    extra_missing = [s for s in EXTRA_CRYPTANALYSIS_SYMBOLS if _CORE.lib is None or not hasattr(_CORE.lib, s)]
-    web_dist_ok = (repo_root / "web_dist" / "index.html").is_file()
-    bench_json_ok = (repo_root / "benchmarks" / "results_20core.json").is_file()
+    """Is the native library there, does it load, and do a few known results come out right?"""
+    from . import native
 
-    healthy = bool(
-        info["native_cpp_loaded"]
-        and len(missing_syms) == 0
-        and len(extra_missing) == 0
-        and len(cpp_files) == len(EXPECTED_CPP20_SYMBOLS)
-        and web_dist_ok
-    )
-    return {
-        "platform": f"QuantumVista Studio v{__version__}",
-        "edition": "Pure-Software Quantum Simulation, Compilation, Cryptanalysis & Optimization Workbench",
-        "pure_software_mode": True,
-        "healthy": healthy,
-        "cpu_logical_cores": os.cpu_count(),
-        "cpp_core_info": info,
-        "cpp20_source_engines": len(cpp_files),
-        "exported_kernel_symbols": f"{len(present_syms)}/{len(EXPECTED_CPP20_SYMBOLS)}",
-        "missing_symbols": missing_syms + extra_missing,
-        "simulator_engines": {
-            "statevector_avx2": "24Q SoA AVX2+FMA+OpenMP",
-            "stabilizer_bitpacked": "2048Q 64-bit POPCNT Clifford",
-            "mps_tebd": "96Q MPS / 32Q TEBD Tensor Network",
-            "density_matrix_kraus": "10Q Exact T1/T2 + Depolarizing Kraus",
-            "mpo_noisy": "24Q Noisy MPO Tensor Network",
-        },
-        "qcontrolos_live_bridge_available": is_qcontrolos_bridge_available(),
-        "react_web_dist_ready": web_dist_ok,
-        "benchmark_telemetry_present": bench_json_ok,
-    }
+    report: Dict[str, Any] = {"quantumvista": __version__, "python": sys.version.split()[0]}
+    err = native.load_error()
+    if err is not None:
+        report.update({"healthy": False, "library": None, "error": err})
+        return report
+    info = native.info()
+    checks = _self_checks()
+    report.update({
+        "healthy": all(c["ok"] for c in checks),
+        "library": {**info, "path": str(native.library_path())},
+        "self_checks": checks,
+    })
+    return report
 
 
 def cmd_bench_summary() -> None:

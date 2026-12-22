@@ -23,16 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API __declspec(dllexport)
-#else
-#define QV_API __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -178,7 +169,7 @@ QV_API int32_t qv_soft_iq_llr_qec_decoder_benchmark(
         int fails_hard = 0;
         int fails_soft = 0;
 
-        #pragma omp parallel for schedule(static) reduction(+:fails_hard, fails_soft)
+        QV_OMP(omp parallel for schedule(static) reduction(+:fails_hard, fails_soft))
         for (int tr = 0; tr < n_tr; ++tr) {
             RngSoft rng(seed ^ (0x9e3779b97f4a7c15ULL * static_cast<uint64_t>(idx * 1000003 + tr + 1)));
             int state = 0;

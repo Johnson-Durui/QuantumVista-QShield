@@ -29,12 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#if defined(_WIN32)
-#define QV_API __declspec(dllexport)
-#else
-#define QV_API __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 

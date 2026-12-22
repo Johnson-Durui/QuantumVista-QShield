@@ -1,393 +1,86 @@
-"""
-QuantumVista Cloud v4.0 — C++20 AVX2+FMA+OpenMP Heterogeneous Quantum Simulation Bridge
-=======================================================================================
+"""ctypes wrappers around the QuantumVista native library (cpp_core/*.cpp).
 
-通过 `ctypes` 零拷贝对接 `cpp_core/quantumvista_core.dll` (`.so`)，提供三大工业级原生加速引擎：
-1. `run_statevector_cpp`       : Structure-of-Arrays (SoA) AVX2+FMA+OpenMP 态矢引擎（20 比特毫秒级，比纯 Python 快百倍！）
-2. `pauli_expectation_cpp`     : C++20 OpenMP 精确多体泡利串期望值 <psi|P|psi>
-3. `run_stabilizer_shots_cpp`  : uint64_t 64位字并行 + 硬件 POPCNT 稳定子引擎（支持 512~1024 比特！）
-4. `run_mps_tensor_network_cpp`: C++20 复数 Jacobi SVD 一维矩阵乘积态 (MPS) 张量网络引擎（支持 40~100 比特非 Clifford 浅层线路与纠缠熵计算！）
-5. `benchmark_quantum_engines` : 真实跨引擎基准测试（Pure Python vs C++20 AVX2 Statevector / 512Q Bit-Packed Stabilizer / 48Q MPS）
+Every function here needs the library; when it is missing they raise
+`quantumvista.native.NativeCoreUnavailable` with build instructions, and when
+the library refuses an input (unknown gate, qubit index out of range, bad
+size) they raise `quantumvista.native.NativeError` or `ValueError`. There is
+no silent pure-Python substitute: `quantumvista.statevector.StatevectorSimulator`
+is the pure-Python state-vector simulator for callers who ask for it by name.
+
+Conventions: qubit q is bit q of a basis-state index (little-endian, as in
+OpenQASM and Qiskit); Pauli strings list qubit 0 first.
 """
 
 from __future__ import annotations
 
 import ctypes
 import math
-import platform
 import time
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .. import native as _native
+from ..native import NativeError
 from ..statevector import GateOp, QuantumCircuit, StatevectorSimulator
 
+# Gate codes of statevector_avx2.cpp (also used by the MPS, MPO and density-matrix engines for the
+# gates they implement).
 GATE_CODE_MAP: Dict[str, int] = {
     "i": 0, "id": 0,
     "x": 1, "y": 2, "z": 3, "h": 4,
     "s": 5, "sdg": 6, "t": 7, "tdg": 8, "sx": 9,
     "rx": 10, "ry": 11, "rz": 12, "u": 13, "u3": 13,
+    "p": 14, "u1": 14, "u2": 15, "sxdg": 16,
     "cx": 20, "cnot": 20, "cz": 21, "swap": 22, "iswap": 23,
-    "rzz": 24, "crx": 25, "cry": 26, "crz": 27, "ccx": 30,
+    "rzz": 24, "crx": 25, "cry": 26, "crz": 27, "rxx": 28, "ryy": 29,
+    "ccx": 30, "cswap": 31,
 }
+ONE_QUBIT_GATES = frozenset(k for k, v in GATE_CODE_MAP.items() if v <= 16)
+PAIR_GATES = frozenset({"swap", "iswap", "rzz", "rxx", "ryy"})
+_PARAM_COUNT = {"rx": 1, "ry": 1, "rz": 1, "p": 1, "u1": 1, "u2": 2, "u": 3, "u3": 3,
+                "rzz": 1, "rxx": 1, "ryy": 1, "crx": 1, "cry": 1, "crz": 1}
 
 STAB_OP_MAP: Dict[str, int] = {
     "h": 0, "s": 1, "sdg": 2, "x": 3, "y": 4, "z": 5,
     "cx": 6, "cnot": 6, "cz": 7, "swap": 8, "measure": 9,
 }
 
-
-class _NativeQVCore:
-    def __init__(self) -> None:
-        self.lib: Optional[ctypes.CDLL] = None
-        self.version: str = "Python-Fallback"
-        self.dll_path: Optional[Path] = None
-        self.caps_mask: int = 0
-        self._load()
-
-    def _load(self) -> None:
-        cpp_dir = Path(__file__).resolve().parents[2] / "cpp_core"
-        sys_name = platform.system()
-        if sys_name == "Windows":
-            candidates = [cpp_dir / "quantumvista_core.dll"]
-        elif sys_name == "Darwin":
-            candidates = [cpp_dir / "libquantumvista_core.dylib"]
-        else:
-            candidates = [cpp_dir / "libquantumvista_core.so"]
-
-        c_dbl_p = ctypes.POINTER(ctypes.c_double)
-        c_i32_p = ctypes.POINTER(ctypes.c_int32)
-        c_u32_p = ctypes.POINTER(ctypes.c_uint32)
-        c_u8_p = ctypes.POINTER(ctypes.c_uint8)
-
-        for cand in candidates:
-            if cand.is_file():
-                try:
-                    lib = ctypes.CDLL(str(cand))
-                    lib.qv_core_version.restype = ctypes.c_char_p
-                    lib.qv_core_caps.restype = ctypes.c_int32
-
-                    lib.qv_sv_run_circuit.argtypes = [
-                        ctypes.c_int32, c_dbl_p, c_dbl_p,
-                        c_i32_p, c_i32_p, c_i32_p, c_i32_p,
-                        c_dbl_p, c_dbl_p, c_dbl_p, ctypes.c_int32,
-                    ]
-                    lib.qv_sv_run_circuit.restype = ctypes.c_int32
-
-                    lib.qv_sv_pauli_expectation.argtypes = [ctypes.c_int32, c_dbl_p, c_dbl_p, c_u8_p]
-                    lib.qv_sv_pauli_expectation.restype = ctypes.c_double
-
-                    lib.qv_sv_sample_shots.argtypes = [
-                        ctypes.c_int32, c_dbl_p, c_dbl_p, ctypes.c_int32, ctypes.c_uint32, c_u32_p,
-                    ]
-                    lib.qv_sv_sample_shots.restype = ctypes.c_int32
-
-                    lib.qv_stab_run_shots.argtypes = [
-                        ctypes.c_int32, c_i32_p, c_i32_p, c_i32_p,
-                        ctypes.c_int32, ctypes.c_int32, ctypes.c_uint32, c_u8_p, c_i32_p,
-                    ]
-                    lib.qv_stab_run_shots.restype = ctypes.c_int32
-
-                    lib.qv_mps_run_circuit.argtypes = [
-                        ctypes.c_int32, ctypes.c_int32,
-                        c_i32_p, c_i32_p, c_i32_p, c_dbl_p, ctypes.c_int32,
-                        c_dbl_p, c_dbl_p, c_i32_p, c_dbl_p,
-                    ]
-                    lib.qv_mps_run_circuit.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_mlkem_batch_poly_mul"):
-                        lib.qv_mlkem_ntt.argtypes = [c_i32_p]
-                        lib.qv_mlkem_ntt.restype = ctypes.c_int32
-                        lib.qv_mlkem_inv_ntt.argtypes = [c_i32_p]
-                        lib.qv_mlkem_inv_ntt.restype = ctypes.c_int32
-                        lib.qv_mlkem_mul_ntts.argtypes = [c_i32_p, c_i32_p, c_i32_p]
-                        lib.qv_mlkem_mul_ntts.restype = ctypes.c_int32
-                        lib.qv_mlkem_batch_poly_mul.argtypes = [ctypes.c_int32, c_i32_p, c_i32_p, c_i32_p]
-                        lib.qv_mlkem_batch_poly_mul.restype = ctypes.c_int32
-                        lib.qv_mldsa_ntt.argtypes = [c_i32_p]
-                        lib.qv_mldsa_ntt.restype = ctypes.c_int32
-                        lib.qv_mldsa_inv_ntt.argtypes = [c_i32_p]
-                        lib.qv_mldsa_inv_ntt.restype = ctypes.c_int32
-                        lib.qv_mldsa_batch_poly_mul.argtypes = [ctypes.c_int32, c_i32_p, c_i32_p, c_i32_p]
-                        lib.qv_mldsa_batch_poly_mul.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_surface_code_monte_carlo"):
-                        lib.qv_surface_code_monte_carlo.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32,
-                            c_u8_p, c_u8_p,
-                            ctypes.c_double, ctypes.c_int32, ctypes.c_uint64,
-                            c_i32_p, c_i32_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_surface_code_monte_carlo.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_spacetime_qec_monte_carlo"):
-                        lib.qv_spacetime_qec_monte_carlo.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32,
-                            c_u8_p, c_u8_p,
-                            ctypes.c_int32, ctypes.c_double, ctypes.c_double,
-                            ctypes.c_int32, ctypes.c_uint64,
-                            c_i32_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_spacetime_qec_monte_carlo.restype = ctypes.c_int32
-                        lib.qv_circuit_level_qec_monte_carlo.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32,
-                            c_u8_p, c_u8_p,
-                            ctypes.c_int32, ctypes.c_double,
-                            ctypes.c_int32, ctypes.c_uint64,
-                            c_i32_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_circuit_level_qec_monte_carlo.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_qldpc_bposd_monte_carlo"):
-                        lib.qv_qldpc_bposd_monte_carlo.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
-                            c_u8_p, c_u8_p,
-                            ctypes.c_double, ctypes.c_int32, ctypes.c_int32,
-                            ctypes.c_int32, ctypes.c_uint64,
-                            c_i32_p, c_i32_p, c_dbl_p,
-                        ]
-                        lib.qv_qldpc_bposd_monte_carlo.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_vqa_optimize_vqe_adam"):
-                        lib.qv_vqa_energy_and_grad.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, c_dbl_p,
-                            ctypes.c_int32, c_dbl_p, c_u8_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_vqa_energy_and_grad.restype = ctypes.c_int32
-                        lib.qv_vqa_optimize_vqe_adam.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
-                            ctypes.c_int32, c_dbl_p, c_u8_p,
-                            ctypes.c_double, ctypes.c_int32,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_vqa_optimize_vqe_adam.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_dm_run_noisy_circuit"):
-                        lib.qv_dm_run_noisy_circuit.argtypes = [
-                            ctypes.c_int32, c_dbl_p, c_dbl_p,
-                            c_i32_p, c_i32_p, c_i32_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p, ctypes.c_int32,
-                            ctypes.c_double, ctypes.c_double,
-                            ctypes.c_double, ctypes.c_double,
-                            ctypes.c_double, ctypes.c_double,
-                            c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_dm_run_noisy_circuit.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_mpo_run_noisy_circuit"):
-                        lib.qv_mpo_run_noisy_circuit.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32,
-                            c_i32_p, c_i32_p, c_i32_p, c_dbl_p, ctypes.c_int32,
-                            ctypes.c_double, ctypes.c_double,
-                            ctypes.c_double, ctypes.c_double,
-                            ctypes.c_double, ctypes.c_double,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_i32_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_mpo_run_noisy_circuit.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_pauli_twirl_ptm_analyze"):
-                        lib.qv_pauli_twirl_ptm_analyze.argtypes = [
-                            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_pauli_twirl_ptm_analyze.restype = ctypes.c_int32
-                        lib.qv_randomized_compiling_depth_bench.argtypes = [
-                            c_i32_p, ctypes.c_int32, ctypes.c_int32,
-                            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
-                            ctypes.c_uint64,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_randomized_compiling_depth_bench.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_tebd_spin_chain_dynamics"):
-                        lib.qv_tebd_spin_chain_dynamics.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
-                            ctypes.c_double, ctypes.c_double, ctypes.c_double,
-                            ctypes.c_double, ctypes.c_int32,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_i32_p,
-                        ]
-                        lib.qv_tebd_spin_chain_dynamics.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_lanczos_pauli_fci"):
-                        lib.qv_lanczos_pauli_fci.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32,
-                            c_dbl_p, c_u8_p, ctypes.c_int32, ctypes.c_uint64,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_i32_p,
-                        ]
-                        lib.qv_lanczos_pauli_fci.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_magic_state_15to1_monte_carlo"):
-                        lib.qv_magic_state_15to1_monte_carlo.argtypes = [
-                            c_dbl_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_uint64,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_magic_state_15to1_monte_carlo.restype = ctypes.c_int32
-                        lib.qv_color_code_qec_monte_carlo.argtypes = [
-                            c_dbl_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_uint64,
-                            c_dbl_p, c_dbl_p, c_i32_p,
-                        ]
-                        lib.qv_color_code_qec_monte_carlo.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_bosonic_gkp_cat_wigner_and_qec"):
-                        lib.qv_bosonic_gkp_cat_wigner_and_qec.argtypes = [
-                            ctypes.c_int32, ctypes.c_double, ctypes.c_int32, ctypes.c_double,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_bosonic_gkp_cat_wigner_and_qec.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_rydberg_udmis_evolve"):
-                        lib.qv_rydberg_udmis_evolve.argtypes = [
-                            ctypes.c_int32, c_dbl_p, c_dbl_p,
-                            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
-                            ctypes.c_double, ctypes.c_int32,
-                            c_dbl_p, c_dbl_p, c_i32_p, c_dbl_p,
-                        ]
-                        lib.qv_rydberg_udmis_evolve.restype = ctypes.c_int32
-                        lib.qv_rydberg_z2_phase_sweep.argtypes = [
-                            ctypes.c_int32, ctypes.c_double, ctypes.c_double, ctypes.c_double,
-                            c_dbl_p, ctypes.c_int32,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_rydberg_z2_phase_sweep.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_fermi_hubbard_12q_mott_quench"):
-                        lib.qv_fermi_hubbard_12q_mott_quench.argtypes = [
-                            c_dbl_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_double,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_fermi_hubbard_12q_mott_quench.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_floquet_discrete_time_crystal_12q"):
-                        lib.qv_floquet_discrete_time_crystal_12q.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_double,
-                            ctypes.c_int32, ctypes.c_uint64,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_floquet_discrete_time_crystal_12q.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_quantum_gibbs_tfd_and_qbm"):
-                        lib.qv_quantum_gibbs_tfd_and_qbm.argtypes = [
-                            ctypes.c_double, ctypes.c_int32, ctypes.c_double,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_quantum_gibbs_tfd_and_qbm.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_photonic_boson_sampling_benchmark"):
-                        lib.qv_photonic_boson_sampling_benchmark.argtypes = [
-                            ctypes.c_int32, ctypes.c_uint64,
-                            c_i32_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_photonic_boson_sampling_benchmark.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_majorana_topological_braiding_benchmark"):
-                        lib.qv_majorana_topological_braiding_benchmark.argtypes = [
-                            ctypes.c_double, ctypes.c_double,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_majorana_topological_braiding_benchmark.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_2d_ising_4x4_phase_transition_lanczos"):
-                        lib.qv_2d_ising_4x4_phase_transition_lanczos.argtypes = [
-                            ctypes.c_int32,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_2d_ising_4x4_phase_transition_lanczos.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_lih_8q_uccsd_fci_pes_benchmark"):
-                        lib.qv_lih_8q_uccsd_fci_pes_benchmark.argtypes = [
-                            ctypes.c_int32,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_lih_8q_uccsd_fci_pes_benchmark.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_soft_iq_llr_qec_decoder_benchmark"):
-                        lib.qv_soft_iq_llr_qec_decoder_benchmark.argtypes = [
-                            ctypes.c_double, ctypes.c_int32, ctypes.c_uint64,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_soft_iq_llr_qec_decoder_benchmark.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_quantum_annealing_cd_12q_benchmark"):
-                        lib.qv_quantum_annealing_cd_12q_benchmark.argtypes = [
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_quantum_annealing_cd_12q_benchmark.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_ec_affine_scalar_mul"):
-                        lib.qv_ec_affine_scalar_mul.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
-                            c_i32_p, c_i32_p, c_i32_p,
-                        ]
-                        lib.qv_ec_affine_scalar_mul.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_shor_ecdlp_statevector"):
-                        lib.qv_shor_ecdlp_statevector.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
-                            ctypes.c_int32, ctypes.c_double,
-                            c_dbl_p,
-                            ctypes.c_int32, c_i32_p, c_i32_p, c_dbl_p, c_i32_p, c_i32_p,
-                            ctypes.c_int32, c_i32_p,
-                            c_i32_p, c_dbl_p,
-                        ]
-                        lib.qv_shor_ecdlp_statevector.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_grover_pow_preimage"):
-                        lib.qv_grover_pow_preimage.argtypes = [
-                            ctypes.c_int32, ctypes.c_int32, ctypes.c_uint32, ctypes.c_int32,
-                            c_dbl_p, c_dbl_p,
-                            ctypes.c_int32, c_i32_p, c_u32_p, c_dbl_p,
-                            c_i32_p, c_dbl_p,
-                        ]
-                        lib.qv_grover_pow_preimage.restype = ctypes.c_int32
-
-                    if hasattr(lib, "qv_ftqc_bitcoin_resource_estimate"):
-                        lib.qv_ftqc_bitcoin_resource_estimate.argtypes = [
-                            ctypes.c_double, ctypes.c_double, ctypes.c_double,
-                            c_dbl_p, c_dbl_p, c_dbl_p,
-                        ]
-                        lib.qv_ftqc_bitcoin_resource_estimate.restype = ctypes.c_int32
-
-                    self.lib = lib
-                    self.dll_path = cand
-                    self.version = lib.qv_core_version().decode("utf-8")
-                    self.caps_mask = int(lib.qv_core_caps())
-                    return
-                except OSError:
-                    continue
+_DP = ctypes.POINTER(ctypes.c_double)
+_IP = ctypes.POINTER(ctypes.c_int32)
+_U8P = ctypes.POINTER(ctypes.c_uint8)
+_U32P = ctypes.POINTER(ctypes.c_uint32)
 
 
-_CORE = _NativeQVCore()
+class _Core:
+    """Gives the loaded library as `_CORE.lib`; raises NativeCoreUnavailable when it is missing."""
+
+    @property
+    def lib(self):
+        return _native.load()
+
+
+_CORE = _Core()
 
 
 def is_cpp_core_available() -> bool:
-    return _CORE.lib is not None
+    return _native.available()
 
 
 def cpp_core_info() -> Dict[str, Any]:
-    return {
-        "native_cpp_loaded": _CORE.lib is not None,
-        "engine_version": _CORE.version,
-        "binary_path": str(_CORE.dll_path) if _CORE.dll_path else None,
-        "avx2_fma": bool(_CORE.caps_mask & 1),
-        "openmp": bool(_CORE.caps_mask & 2),
-        "stabilizer_and_mps": bool(_CORE.caps_mask & 4),
-    }
+    """Version and build options of the native library; says so when it is missing (no file paths)."""
+    err = _native.load_error()
+    if err is not None:
+        return {"native_cpp_loaded": False, "error": err.split(" (")[0], "how_to_build": _native.HOW_TO_BUILD}
+    return _native.info()
 
 
-def _pack_ops_for_sv(ops: Sequence[GateOp]) -> Tuple[np.ndarray, ...]:
+def _check(rc: int, where: str) -> int:
+    return _native.check(int(rc), where)
+
+
+def _pack_ops_for_sv(ops: Sequence[GateOp], num_qubits: int) -> Tuple[np.ndarray, ...]:
+    """Turn GateOps into the arrays of qv_sv_run_circuit; refuses gates and qubits it cannot run."""
     m = len(ops)
     codes = np.zeros(m, dtype=np.int32)
     tgts = np.zeros(m, dtype=np.int32)
@@ -399,30 +92,46 @@ def _pack_ops_for_sv(ops: Sequence[GateOp]) -> Tuple[np.ndarray, ...]:
 
     for idx, op in enumerate(ops):
         nm = op.name.lower()
-        if nm == "x" and len(op.controls) == 1:
-            nm = "cx"
-        elif nm == "x" and len(op.controls) == 2:
-            nm = "ccx"
-        elif nm == "z" and len(op.controls) == 1:
-            nm = "cz"
-        elif nm == "rx" and len(op.controls) == 1:
-            nm = "crx"
-        elif nm == "ry" and len(op.controls) == 1:
-            nm = "cry"
-        elif nm == "rz" and len(op.controls) == 1:
-            nm = "crz"
-        if nm not in GATE_CODE_MAP:
-            raise ValueError(f"C++20 statevector 不支持的门: {op.name}")
-        codes[idx] = GATE_CODE_MAP[nm]
-        if nm in ("swap", "iswap", "rzz"):
-            c1s[idx] = int(op.targets[0])
-            tgts[idx] = int(op.targets[1])
+        ctrls = tuple(int(c) for c in op.controls)
+        tg = tuple(int(t) for t in op.targets)
+        qubits = ctrls + tg
+        if any(q < 0 or q >= num_qubits for q in qubits) or len(set(qubits)) != len(qubits):
+            raise ValueError(f"gate {idx} ({op.name}): qubits {qubits} out of range [0, {num_qubits}) or repeated")
+        if nm in PAIR_GATES:
+            if len(tg) != 2:
+                raise ValueError(f"gate {idx} ({op.name}) needs two target qubits")
+            if nm == "swap" and len(ctrls) == 1:
+                nm = "cswap"
+                c1s[idx], c2s[idx], tgts[idx] = ctrls[0], tg[0], tg[1]
+            elif ctrls:
+                raise ValueError(f"gate {idx}: controlled {op.name} is not supported")
+            else:
+                c1s[idx], tgts[idx] = tg[0], tg[1]
+        elif nm in ONE_QUBIT_GATES:
+            if len(tg) != 1 or len(ctrls) > 2:
+                raise ValueError(f"gate {idx} ({op.name}) acts on one target with at most two controls")
+            tgts[idx] = tg[0]
+            if nm == "x" and len(ctrls) == 1:
+                nm = "cx"
+            elif nm == "x" and len(ctrls) == 2:
+                nm = "ccx"
+            elif nm == "z" and len(ctrls) == 1:
+                nm = "cz"
+            if len(ctrls) >= 1:
+                c1s[idx] = ctrls[0]
+            if len(ctrls) == 2:
+                c2s[idx] = ctrls[1]
+        elif nm in ("cx", "cnot", "cz", "crx", "cry", "crz") and len(ctrls) == 1 and len(tg) == 1:
+            c1s[idx], tgts[idx] = ctrls[0], tg[0]
+        elif nm == "ccx" and len(ctrls) == 2 and len(tg) == 1:
+            c1s[idx], c2s[idx], tgts[idx] = ctrls[0], ctrls[1], tg[0]
         else:
-            tgts[idx] = int(op.targets[0])
-            if len(op.controls) >= 1:
-                c1s[idx] = int(op.controls[0])
-            if len(op.controls) >= 2:
-                c2s[idx] = int(op.controls[1])
+            raise ValueError(f"gate {idx}: the state-vector engine does not support {op.name!r} "
+                             f"with {len(ctrls)} control(s) and {len(tg)} target(s)")
+        need = _PARAM_COUNT.get(op.name.lower(), 0)
+        if len(op.params) < need:
+            raise ValueError(f"gate {idx} ({op.name}) needs {need} parameter(s), got {len(op.params)}")
+        codes[idx] = GATE_CODE_MAP[nm]
         if len(op.params) >= 1:
             p0[idx] = float(op.params[0])
         if len(op.params) >= 2:
@@ -437,64 +146,35 @@ def run_statevector_cpp(
     shots: int = 0,
     seed: int = 42,
 ) -> Dict[str, Any]:
-    """运行 C++20 AVX2+FMA+OpenMP SoA 态矢模拟器（最高支持 24 比特）."""
+    """Exact final state of `circuit` (up to 24 qubits) and, if shots > 0, sampled counts."""
     n = circuit.num_qubits
+    if n < 1 or n > 24:
+        raise ValueError(f"the state-vector engine takes 1 to 24 qubits (got {n})")
     dim = 1 << n
     re = np.zeros(dim, dtype=np.float64)
     im = np.zeros(dim, dtype=np.float64)
     re[0] = 1.0
+    codes, tgts, c1s, c2s, p0, p1, p2 = _pack_ops_for_sv(circuit.ops, n)
+    lib = _CORE.lib
 
     t0 = time.perf_counter()
-    if _CORE.lib is not None:
-        codes, tgts, c1s, c2s, p0, p1, p2 = _pack_ops_for_sv(circuit.ops)
-        rc = _CORE.lib.qv_sv_run_circuit(
-            int(n),
-            re.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            im.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            codes.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-            tgts.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-            c1s.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-            c2s.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-            p0.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            p1.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            p2.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            int(len(circuit.ops)),
-        )
-        if rc != 0:
-            raise RuntimeError(f"qv_sv_run_circuit failed with rc={rc}")
-        engine = "cpp20_avx2_openmp"
-    else:
-        sim = StatevectorSimulator()
-        sv = sim.run(circuit).statevector
-        re = np.array([a.real for a in sv], dtype=np.float64)
-        im = np.array([a.imag for a in sv], dtype=np.float64)
-        engine = "python_fallback"
+    _check(lib.qv_sv_run_circuit(
+        int(n), re.ctypes.data_as(_DP), im.ctypes.data_as(_DP),
+        codes.ctypes.data_as(_IP), tgts.ctypes.data_as(_IP), c1s.ctypes.data_as(_IP), c2s.ctypes.data_as(_IP),
+        p0.ctypes.data_as(_DP), p1.ctypes.data_as(_DP), p2.ctypes.data_as(_DP), int(len(circuit.ops)),
+    ), "qv_sv_run_circuit")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     counts: Optional[Dict[str, int]] = None
     if shots > 0:
-        if _CORE.lib is not None:
-            samples = np.empty(shots, dtype=np.uint32)
-            _CORE.lib.qv_sv_sample_shots(
-                int(n),
-                re.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-                im.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-                int(shots),
-                int(seed),
-                samples.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-            )
-            uniq, cnt = np.unique(samples, return_counts=True)
-            counts = {format(int(u), f"0{n}b"): int(c) for u, c in zip(uniq, cnt)}
-        else:
-            probs = re * re + im * im
-            probs /= np.sum(probs)
-            rng = np.random.default_rng(seed)
-            draws = rng.choice(dim, size=shots, p=probs)
-            uniq, cnt = np.unique(draws, return_counts=True)
-            counts = {format(int(u), f"0{n}b"): int(c) for u, c in zip(uniq, cnt)}
+        samples = np.empty(int(shots), dtype=np.uint32)
+        _check(lib.qv_sv_sample_shots(int(n), re.ctypes.data_as(_DP), im.ctypes.data_as(_DP), int(shots),
+                                      int(seed) & 0xFFFFFFFF, samples.ctypes.data_as(_U32P)), "qv_sv_sample_shots")
+        uniq, cnt = np.unique(samples, return_counts=True)
+        counts = {format(int(u), f"0{n}b"): int(c) for u, c in zip(uniq, cnt)}
 
     return {
-        "engine": engine,
+        "engine": "native_statevector",
         "num_qubits": n,
         "num_ops": len(circuit.ops),
         "elapsed_ms": round(elapsed_ms, 3),
@@ -505,35 +185,22 @@ def run_statevector_cpp(
 
 
 def pauli_expectation_cpp(num_qubits: int, re: np.ndarray, im: np.ndarray, pauli_str: str) -> float:
-    """精确计算 <psi | P | psi>，其中 pauli_str 按 q0..q_{n-1} 顺序由 'I','X','Y','Z' 组成."""
+    """<psi|P|psi> for a Pauli string over 'I', 'X', 'Y', 'Z' listing qubit 0 first."""
     mapping = {"I": 0, "X": 1, "Y": 2, "Z": 3}
-    p_arr = np.ascontiguousarray([mapping[ch.upper()] for ch in pauli_str], dtype=np.uint8)
-    if len(p_arr) != num_qubits:
-        raise ValueError(f"pauli_str 长度 ({len(p_arr)}) 必须等于 num_qubits ({num_qubits})")
+    if len(pauli_str) != num_qubits:
+        raise ValueError(f"Pauli string length ({len(pauli_str)}) must equal num_qubits ({num_qubits})")
+    try:
+        p_arr = np.ascontiguousarray([mapping[ch.upper()] for ch in pauli_str], dtype=np.uint8)
+    except KeyError as exc:
+        raise ValueError(f"Pauli string may only contain I, X, Y, Z: {pauli_str!r}") from exc
     r_c = np.ascontiguousarray(re, dtype=np.float64)
     i_c = np.ascontiguousarray(im, dtype=np.float64)
-    if _CORE.lib is not None:
-        return float(
-            _CORE.lib.qv_sv_pauli_expectation(
-                int(num_qubits),
-                r_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-                i_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-                p_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-            )
-        )
-    # NumPy fallback
-    psi = r_c + 1j * i_c
-    idx = np.arange(1 << num_qubits, dtype=np.int64)
-    x_mask = sum((1 << q) for q, p in enumerate(p_arr) if p in (1, 2))
-    z_mask = sum((1 << q) for q, p in enumerate(p_arr) if p in (2, 3))
-    y_cnt = int(np.sum(p_arr == 2))
-    parity = np.zeros(len(idx), dtype=np.int8)
-    m = idx & z_mask
-    for q in range(num_qubits):
-        parity ^= ((m >> q) & 1).astype(np.int8)
-    sgn = np.where(parity == 0, 1.0, -1.0)
-    val = np.sum(np.conj(psi[idx ^ x_mask]) * psi * sgn) * (1j ** y_cnt)
-    return float(val.real)
+    if r_c.shape != (1 << num_qubits,) or i_c.shape != r_c.shape:
+        raise ValueError(f"state arrays must have length 2^{num_qubits}")
+    out = ctypes.c_double(0.0)
+    _check(_CORE.lib.qv_sv_pauli_expectation(int(num_qubits), r_c.ctypes.data_as(_DP), i_c.ctypes.data_as(_DP),
+                                             p_arr.ctypes.data_as(_U8P), ctypes.byref(out)), "qv_sv_pauli_expectation")
+    return float(out.value)
 
 
 def run_stabilizer_shots_cpp(
@@ -542,41 +209,33 @@ def run_stabilizer_shots_cpp(
     shots: int = 256,
     seed: int = 2026,
 ) -> Dict[str, Any]:
-    """
-    运行 C++20 uint64_t 64位字并行 + 硬件 POPCNT 稳定子模拟器（支持 512~1024+ 比特）！
-    `ops`: 列表 [(gate_name, q0, q1), ...]，其中 measure 传 ("measure", q, -1)。
-    """
-    if _CORE.lib is None:
-        raise RuntimeError("quantumvista_core.dll 未加载")
+    """Clifford circuit with measurements on the bit-packed stabilizer engine (up to 2048 qubits).
 
-    m = len(ops)
-    codes = np.ascontiguousarray([STAB_OP_MAP[o[0].lower()] for o in ops], dtype=np.int32)
+    `ops`: [(gate_name, q0, q1), ...]; one-qubit gates and ("measure", q, -1) pass q1 = -1.
+    Returns the measurement record of every shot as a (shots, measurements) uint8 array.
+    """
+    try:
+        codes = np.ascontiguousarray([STAB_OP_MAP[o[0].lower()] for o in ops], dtype=np.int32)
+    except KeyError as exc:
+        raise ValueError(f"the stabilizer engine does not support gate {exc.args[0]!r}") from exc
     q0 = np.ascontiguousarray([int(o[1]) for o in ops], dtype=np.int32)
     q1 = np.ascontiguousarray([int(o[2]) for o in ops], dtype=np.int32)
-    n_meas_est = max(1, int(np.sum(codes == 9)))
-    out_meas = np.zeros((shots, n_meas_est), dtype=np.uint8)
+    n_meas = int(np.sum(codes == STAB_OP_MAP["measure"]))
+    cap = max(1, n_meas)
+    out_meas = np.zeros((int(shots), cap), dtype=np.uint8)
     out_n_meas = ctypes.c_int32(0)
 
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_stab_run_shots(
-        int(num_qubits),
-        codes.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        q0.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        q1.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        int(m),
-        int(shots),
-        int(seed),
-        out_meas.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        ctypes.byref(out_n_meas),
-    )
+    _check(_CORE.lib.qv_stab_run_shots(
+        int(num_qubits), codes.ctypes.data_as(_IP), q0.ctypes.data_as(_IP), q1.ctypes.data_as(_IP), int(len(ops)),
+        int(shots), int(seed) & 0xFFFFFFFF, out_meas.ctypes.data_as(_U8P), int(cap), ctypes.byref(out_n_meas),
+    ), "qv_stab_run_shots")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_stab_run_shots failed with rc={rc}")
     actual_m = int(out_n_meas.value)
     return {
-        "engine": "cpp20_bitpacked_chp_openmp",
+        "engine": "native_stabilizer_chp",
         "num_qubits": num_qubits,
-        "num_ops": m,
+        "num_ops": len(ops),
         "shots": shots,
         "num_measurements": actual_m,
         "elapsed_ms": round(elapsed_ms, 3),
@@ -584,59 +243,65 @@ def run_stabilizer_shots_cpp(
     }
 
 
+_MPS_PAIR_GATES = frozenset({"cx", "cnot", "cz", "crx", "cry", "crz", "swap", "iswap", "rzz", "rxx", "ryy"})
+
+
 def run_mps_tensor_network_cpp(
     num_qubits: int,
     ops: Sequence[Tuple[str, int, int, float]],
     chi_max: int = 16,
 ) -> Dict[str, Any]:
-    """
-    运行 C++20 矩阵乘积态 (MPS) 张量网络引擎（复数 Jacobi SVD 截断），
-    支持 40~100 比特非 Clifford 1D 线路，输出精确局域 <Z_q>、每键冯诺依曼纠缠熵与截断保真度下界！
-    `ops`: [(gate_name, q0, q1, theta), ...]
-    """
-    if _CORE.lib is None:
-        raise RuntimeError("quantumvista_core.dll 未加载")
+    """Matrix product state simulation of a one-dimensional circuit (2 to 256 qubits, bond dimension <= chi_max).
 
+    `ops`: [(gate_name, q0, q1, angle), ...]. One-qubit gates (any one-angle or fixed gate of the state-vector
+    engine) pass q1 = -1; two-qubit gates (cx, cz, crx, cry, crz, swap, iswap, rzz, rxx, ryy) act on
+    neighbours q0, q1 = q0 +- 1, with q0 the control of controlled gates.
+
+    The MPS is kept in canonical form, so `bond_entanglement_entropy_bits` are the Schmidt entropies of the
+    final MPS, `discarded_weight` is the summed weight of dropped Schmidt values, and
+    `truncation_fidelity_bound` is a lower bound on the fidelity with the exact state (1.0: nothing dropped).
+    """
     m = len(ops)
-    codes = np.ascontiguousarray([GATE_CODE_MAP[o[0].lower()] for o in ops], dtype=np.int32)
-    q0 = np.ascontiguousarray([int(o[1]) for o in ops], dtype=np.int32)
-    q1 = np.ascontiguousarray([int(o[2]) for o in ops], dtype=np.int32)
-    thetas = np.ascontiguousarray([float(o[3]) for o in ops], dtype=np.float64)
+    codes = np.zeros(m, dtype=np.int32)
+    q0 = np.zeros(m, dtype=np.int32)
+    q1 = np.full(m, -1, dtype=np.int32)
+    thetas = np.zeros(m, dtype=np.float64)
+    for k, (name, a, b, ang) in enumerate(ops):
+        nm = name.lower()
+        if nm in _MPS_PAIR_GATES:
+            if abs(int(a) - int(b)) != 1:
+                raise ValueError(f"gate {k} ({name}) must act on neighbouring qubits, got ({a}, {b})")
+        elif nm not in ONE_QUBIT_GATES or nm in ("u", "u2", "u3"):
+            raise ValueError(f"gate {k}: the MPS engine does not support {name!r}")
+        codes[k] = GATE_CODE_MAP[nm]
+        q0[k], q1[k], thetas[k] = int(a), int(b), float(ang)
 
     z_exp = np.zeros(num_qubits, dtype=np.float64)
-    bond_ent = np.zeros(num_qubits - 1, dtype=np.float64)
-    bond_dims = np.zeros(num_qubits - 1, dtype=np.int32)
+    bond_ent = np.zeros(max(0, num_qubits - 1), dtype=np.float64)
+    bond_dims = np.zeros(max(0, num_qubits - 1), dtype=np.int32)
     fid = ctypes.c_double(1.0)
-
+    discarded = ctypes.c_double(0.0)
+    lib = _CORE.lib
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_mps_run_circuit(
-        int(num_qubits),
-        int(chi_max),
-        codes.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        q0.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        q1.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        thetas.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-        int(m),
-        z_exp.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-        bond_ent.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-        bond_dims.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        ctypes.byref(fid),
-    )
+    _check(lib.qv_mps_run_circuit(
+        int(num_qubits), int(chi_max), codes.ctypes.data_as(_IP), q0.ctypes.data_as(_IP), q1.ctypes.data_as(_IP),
+        thetas.ctypes.data_as(_DP), int(m), z_exp.ctypes.data_as(_DP), bond_ent.ctypes.data_as(_DP),
+        bond_dims.ctypes.data_as(_IP), ctypes.byref(fid), ctypes.byref(discarded),
+    ), "qv_mps_run_circuit")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_mps_run_circuit failed with rc={rc}")
     return {
-        "engine": "cpp20_mps_jacobi_svd",
+        "engine": "native_mps",
         "num_qubits": num_qubits,
         "chi_max": chi_max,
         "num_ops": m,
         "elapsed_ms": round(elapsed_ms, 3),
-        "z_expectations": np.round(z_exp, 6).tolist(),
-        "bond_entanglement_entropy_bits": np.round(bond_ent, 5).tolist(),
-        "max_entanglement_entropy_bits": round(float(np.max(bond_ent)), 5),
+        "z_expectations": z_exp.tolist(),
+        "bond_entanglement_entropy_bits": bond_ent.tolist(),
+        "max_entanglement_entropy_bits": float(np.max(bond_ent)) if len(bond_ent) else 0.0,
         "bond_dimensions": [int(d) for d in bond_dims],
-        "max_bond_dim_used": int(np.max(bond_dims)),
-        "truncation_fidelity_bound": round(float(fid.value), 6),
+        "max_bond_dim_used": int(np.max(bond_dims)) if len(bond_dims) else 1,
+        "discarded_weight": float(discarded.value),
+        "truncation_fidelity_bound": float(fid.value),
     }
 
 
@@ -741,8 +406,6 @@ def benchmark_pqc_ntt_cpp(num_polys: int = 4000, seed: int = 2026) -> Dict[str, 
     from ..security.ml_dsa import inv_ntt_dsa, ntt_dsa, poly_mul_ntt_dsa
     from ..security.ml_kem import inv_ntt, multiply_ntts, ntt
 
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_mlkem_batch_poly_mul"):
-        raise RuntimeError("C++20 PQC NTT kernel not loaded in quantumvista_core.")
 
     rng = np.random.default_rng(seed)
     c_i32_p = ctypes.POINTER(ctypes.c_int32)
@@ -817,8 +480,6 @@ def run_surface_code_monte_carlo_cpp(
     seed: int = 2026,
 ) -> Dict[str, Any]:
     """Run OpenMP-parallel C++20 Rotated Surface Code Monte Carlo (Exact MWPM + Union-Find)."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_surface_code_monte_carlo"):
-        raise RuntimeError("C++20 Surface Code QEC kernel not loaded in quantumvista_core.")
     hz_c = np.ascontiguousarray(hz_mat, dtype=np.uint8)
     lz_c = np.ascontiguousarray(logical_z, dtype=np.uint8)
     num_z_stabs, num_data = hz_c.shape
@@ -869,13 +530,14 @@ def run_density_matrix_cpp(
     gate_2q_ns: float = 160.0,
     compute_ideal_fidelity: bool = True,
 ) -> Dict[str, Any]:
+    """Exact density matrix of a noisy circuit (up to 10 qubits).
+
+    Accepts every gate of the state-vector engine. After a one-qubit gate (except RZ and P, which are
+    frame changes): one-qubit depolarizing with error probability `p_depol_1q`, then T1 and dephasing for
+    `gate_1q_ns`. After a gate on k = 2 or 3 qubits: the k-qubit depolarizing channel with error
+    probability `p_depol_2q` (for k = 2 the 15-Pauli channel), then T1 and dephasing for `gate_2q_ns` on
+    each of its qubits. `t1_us <= 0` or `t2_us <= 0` switch the respective relaxation off.
     """
-    Exact C++20 OpenMP 2^n x 2^n density-matrix simulation (up to 10 qubits) with
-    1Q/2Q depolarizing Kraus channels + T1/T2 thermal relaxation, returning purity,
-    trace, diagonal probabilities, von Neumann entropy (for n<=6), and state fidelity vs ideal!
-    """
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_dm_run_noisy_circuit"):
-        raise RuntimeError("C++20 Density-Matrix kernel not loaded in quantumvista_core.")
     n = circuit.num_qubits
     if n > 10:
         raise ValueError(f"Exact density-matrix simulation supports up to 10 qubits (got {n}).")
@@ -884,36 +546,19 @@ def run_density_matrix_cpp(
     rho_im = np.zeros((dim, dim), dtype=np.float64)
     rho_re[0, 0] = 1.0
 
-    codes, tgts, c1s, _c2s, p0, p1, p2 = _pack_ops_for_sv(circuit.ops)
+    codes, tgts, c1s, c2s, p0, p1, p2 = _pack_ops_for_sv(circuit.ops, n)
     pur = ctypes.c_double(0.0)
     tr = ctypes.c_double(0.0)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    c_i32_p = ctypes.POINTER(ctypes.c_int32)
+    lib = _CORE.lib
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_dm_run_noisy_circuit(
-        int(n),
-        rho_re.ctypes.data_as(c_dbl_p),
-        rho_im.ctypes.data_as(c_dbl_p),
-        codes.ctypes.data_as(c_i32_p),
-        tgts.ctypes.data_as(c_i32_p),
-        c1s.ctypes.data_as(c_i32_p),
-        p0.ctypes.data_as(c_dbl_p),
-        p1.ctypes.data_as(c_dbl_p),
-        p2.ctypes.data_as(c_dbl_p),
-        int(len(circuit.ops)),
-        float(p_depol_1q),
-        float(p_depol_2q),
-        float(t1_us),
-        float(t2_us),
-        float(gate_1q_ns),
-        float(gate_2q_ns),
-        ctypes.byref(pur),
-        ctypes.byref(tr),
-    )
+    _check(lib.qv_dm_run_noisy_circuit(
+        int(n), rho_re.ctypes.data_as(_DP), rho_im.ctypes.data_as(_DP),
+        codes.ctypes.data_as(_IP), tgts.ctypes.data_as(_IP), c1s.ctypes.data_as(_IP), c2s.ctypes.data_as(_IP),
+        p0.ctypes.data_as(_DP), p1.ctypes.data_as(_DP), p2.ctypes.data_as(_DP), int(len(circuit.ops)),
+        float(p_depol_1q), float(p_depol_2q), float(t1_us), float(t2_us), float(gate_1q_ns), float(gate_2q_ns),
+        ctypes.byref(pur), ctypes.byref(tr),
+    ), "qv_dm_run_noisy_circuit")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_dm_run_noisy_circuit failed rc={rc}")
 
     rho = rho_re + 1j * rho_im
     diag_probs = np.real(np.diag(rho))
@@ -933,7 +578,7 @@ def run_density_matrix_cpp(
     top_idx = np.argsort(-diag_probs)[:8]
     probs_top = {format(int(i), f"0{n}b"): round(float(diag_probs[i]), 5) for i in top_idx if diag_probs[i] > 1e-4}
     return {
-        "engine": "cpp20_openmp_density_matrix",
+        "engine": "native_density_matrix",
         "num_qubits": n,
         "matrix_dim": dim,
         "elapsed_ms": round(elapsed_ms, 3),
@@ -956,8 +601,6 @@ def run_spacetime_qec_cpp(
     seed: int = 2026,
 ) -> Dict[str, Any]:
     """C++20 OpenMP 3D Phenomenological Multi-Round Surface Code Monte Carlo Decoder."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_spacetime_qec_monte_carlo"):
-        raise RuntimeError("C++20 3D Spacetime QEC kernel not loaded in quantumvista_core.")
     hz_c = np.ascontiguousarray(hz_mat, dtype=np.uint8)
     lz_c = np.ascontiguousarray(logical_z, dtype=np.uint8)
     n_stabs, n_data = hz_c.shape
@@ -1002,8 +645,6 @@ def run_circuit_level_qec_cpp(
     seed: int = 2026,
 ) -> Dict[str, Any]:
     """C++20 OpenMP 3D Circuit-Level 15-Pauli Depolarizing CNOT + Reset + Meas QEC Decoder."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_circuit_level_qec_monte_carlo"):
-        raise RuntimeError("C++20 Circuit-Level QEC kernel not loaded in quantumvista_core.")
     hz_c = np.ascontiguousarray(hz_mat, dtype=np.uint8)
     lz_c = np.ascontiguousarray(logical_z, dtype=np.uint8)
     n_stabs, n_data = hz_c.shape
@@ -1048,8 +689,6 @@ def run_qldpc_bposd_cpp(
     seed: int = 2026,
 ) -> Dict[str, Any]:
     """C++20 OpenMP Normalized Min-Sum BP + OSD-1 Decoder for Quantum LDPC Codes (IBM Gross Code)."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_qldpc_bposd_monte_carlo"):
-        raise RuntimeError("C++20 qLDPC BP-OSD kernel not loaded in quantumvista_core.")
     hc = np.ascontiguousarray(h_mat, dtype=np.uint8)
     lc = np.ascontiguousarray(l_mat, dtype=np.uint8)
     n_checks, n_vars = hc.shape
@@ -1095,8 +734,6 @@ def run_vqa_vqe_adam_cpp(
     Run C++20 OpenMP Parallel Parameter-Shift VQE + Adam optimizer on an arbitrary multi-term
     Pauli Hamiltonian (e.g., 8Q-10Q Transverse-Field Ising Model or Molecular Hamiltonian).
     """
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_vqa_optimize_vqe_adam"):
-        raise RuntimeError("C++20 VQA gradient engine not loaded in quantumvista_core.")
     p_map = {"I": 0, "X": 1, "Y": 2, "Z": 3}
     terms = [(k, float(v)) for k, v in pauli_hamiltonian.items() if abs(float(v)) > 1e-12]
     n_terms = len(terms)
@@ -1157,8 +794,6 @@ def run_mpo_noisy_cpp(
     Breaks the 10-qubit exact density-matrix exponential memory wall to simulate 20-40+
     noisy qubits with exact depolarizing + T1/T2 Kraus channels and Jacobi SVD truncation.
     """
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_mpo_run_noisy_circuit"):
-        raise RuntimeError("C++20 Noisy MPO engine not loaded in quantumvista_core.")
     code_map = {
         "x": 1, "y": 2, "z": 3, "h": 4, "s": 5, "sdg": 6, "t": 7, "tdg": 8, "sx": 9,
         "rx": 10, "ry": 11, "rz": 12, "cx": 20, "cz": 21, "rzz": 24,
@@ -1342,8 +977,6 @@ def run_pauli_twirling_and_rc_cpp(
 ) -> Dict[str, Any]:
     """Run C++20 OpenMP Exact 16x16 Pauli Transfer Matrix (PTM) Twirling Analysis &
     Randomized Compiling Depth Scaling Benchmark (Bare Coherent O(d^2) vs RC Linear O(d)!)."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_pauli_twirl_ptm_analyze"):
-        raise RuntimeError("C++20 Pauli Twirling / Randomized Compiling kernel not loaded.")
 
     ptm_bare = np.zeros((16, 16), dtype=np.float64)
     ptm_twirl = np.zeros((16, 16), dtype=np.float64)
@@ -1429,8 +1062,6 @@ def run_tebd_32q_lightcone_cpp(
     num_steps: int = 35,
 ) -> Dict[str, Any]:
     """Run C++20 2nd-Order Suzuki-Trotter MPS TEBD real-time quench dynamics (32Q spin chain light-cone!)."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_tebd_spin_chain_dynamics"):
-        raise RuntimeError("C++20 TEBD dynamics kernel not loaded in quantumvista_core.")
     n = max(4, min(64, int(num_qubits)))
     st = max(2, min(80, int(num_steps)))
     z_grid = np.zeros((st + 1, n), dtype=np.float64)
@@ -1496,8 +1127,6 @@ def run_lanczos_pauli_fci_cpp(
     seed: int = 2026,
 ) -> Dict[str, Any]:
     """C++20 OpenMP Matrix-Free Sparse Pauli-String Full-Reorthogonalized Lanczos FCI Eigensolver (up to 16Q!)."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_lanczos_pauli_fci"):
-        raise RuntimeError("C++20 Lanczos FCI kernel not loaded in quantumvista_core.")
     p_map = {"I": 0, "X": 1, "Y": 2, "Z": 3}
     terms = [(k, float(v)) for k, v in pauli_hamiltonian.items() if abs(float(v)) > 1e-13]
     n_terms = len(terms)
@@ -1613,8 +1242,6 @@ def run_magic_state_15to1_and_color_code_cpp(
     """Run C++20 OpenMP Bravyi-Kitaev [[15,1,3]] 15-to-1 Magic-State Distillation Monte Carlo
     (verifying exact p_out = 35*p^3 cubic suppression!) + 2D Triangular Color Code d=3 [[7,1,3]]
     vs d=5 [[19,1,5]] QEC threshold benchmark!"""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_magic_state_15to1_monte_carlo"):
-        raise RuntimeError("C++20 Magic-State Distillation & Color Code kernel not loaded.")
 
     c_dbl_p = ctypes.POINTER(ctypes.c_double)
     t0 = time.perf_counter()
@@ -1700,8 +1327,6 @@ def run_bosonic_gkp_cat_wigner_cpp(
     (|0_Delta>, |+_Delta>) & 4-Component Kerr-Cat |0_C> with exact 2D Wigner Phase-Space W(q, p)
     negativity volume + GKP squeezing & Kerr-Cat parity-tracked photon-loss error curves!
     """
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_bosonic_gkp_cat_wigner_and_qec"):
-        raise RuntimeError("C++20 Bosonic GKP/Cat Wigner engine not loaded.")
 
     mode_map = {"gkp_zero": 0, "gkp_plus": 1, "kerr_cat_4": 2}
     m_code = mode_map.get(state_mode.lower(), 0)
@@ -1775,8 +1400,6 @@ def run_rydberg_neutral_atom_udmis_cpp(
     """Run C++20 OpenMP Neutral-Atom Rydberg Blockade Analog Simulator:
     1) 10-Atom 2D Optical-Tweezer Unit-Disk Maximum Independent Set (UD-MIS)
     2) 9-Atom 1D Z2 Antiferromagnetic Quantum Phase Transition Sweep!"""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_rydberg_udmis_evolve"):
-        raise RuntimeError("C++20 Neutral-Atom Rydberg engine not loaded.")
 
     # Rubidium-87 70S C6 = 2*pi * 862.69 GHz * um^6 = 5,420,440 rad/us * um^6
     # At Omega = 11.5 rad/us -> R_b = (C6 / Omega)^(1/6) = 8.83 um!
@@ -1860,8 +1483,6 @@ def run_fermi_hubbard_12q_mott_quench_cpp(
 ) -> Dict[str, Any]:
     """Run C++20 OpenMP 12-Qubit (6-Site Spinful, 4,096-dim) Fermi-Hubbard Exact Trotter Quench,
     demonstrating Mott Doublon Freezing (U/t = 0 vs U/t = 10) & exact U(1)_up x U(1)_dn conservation!"""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_fermi_hubbard_12q_mott_quench"):
-        raise RuntimeError("C++20 Fermi-Hubbard 12Q Trotter engine not loaded.")
 
     u_arr = np.ascontiguousarray(list(u_over_t_values), dtype=np.float64)
     nu = len(u_arr)
@@ -1919,8 +1540,6 @@ def run_floquet_dtc_12q_cpp(
     seed: int = 2026,
 ) -> Dict[str, Any]:
     """Run C++20 OpenMP 12-Qubit (4,096-dim) MBL Discrete Time Crystal vs Thermalizing Chain (Mi et al. Nature 2022)."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_floquet_discrete_time_crystal_12q"):
-        raise RuntimeError("C++20 Floquet Discrete Time Crystal engine not loaded.")
 
     n_pts = num_cycles + 1
     dtc_ac = np.zeros(n_pts, dtype=np.float64)
@@ -1976,8 +1595,6 @@ def run_quantum_gibbs_qbm_cpp(
     learning_rate: float = 0.25,
 ) -> Dict[str, Any]:
     """Run C++20 Exact Thermal Gibbs State (Thermofield Double TFD) & Quantum Boltzmann Machine (QBM) Engine."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_quantum_gibbs_tfd_and_qbm"):
-        raise RuntimeError("C++20 Quantum Gibbs / QBM engine not loaded.")
 
     ep = max(20, min(300, int(qbm_train_epochs)))
     betas = np.zeros(12, dtype=np.float64)
@@ -2026,8 +1643,6 @@ def run_photonic_boson_sampling_cpp(
     seed: int = 2026,
 ) -> Dict[str, Any]:
     """Run C++20 OpenMP Photonic Boson Sampling & Exact Gray-Code Glynn #P-Hard Permanent Engine."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_photonic_boson_sampling_benchmark"):
-        raise RuntimeError("C++20 Photonic Boson Sampling engine not loaded.")
 
     mn = max(12, min(18, int(max_perm_n)))
     scale_n = np.zeros(6, dtype=np.int32)
@@ -2097,8 +1712,6 @@ def run_majorana_topological_braiding_cpp(
     local_noise_ghz: float = 0.05,
 ) -> Dict[str, Any]:
     """21st C++20 Engine: 12-Majorana Zero-Mode Non-Abelian Ising Anyon Topological Braiding Simulator."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_majorana_topological_braiding_benchmark"):
-        raise RuntimeError("C++20 Majorana Topological Braiding engine not loaded.")
 
     w_len = np.zeros(10, dtype=np.float64)
     topo_e = np.zeros(10, dtype=np.float64)
@@ -2156,8 +1769,6 @@ def run_2d_ising_4x4_phase_transition_cpp(
 ) -> Dict[str, Any]:
     """22nd C++20 Engine: 2D 4x4 (16-Qubit, 65,536-dim) Torus Transverse-Field Ising Critical Phase Transition
     via Matrix-Free OpenMP Lanczos & Exact 2x2 Plaquette von Neumann Entanglement Entropy."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_2d_ising_4x4_phase_transition_lanczos"):
-        raise RuntimeError("C++20 2D 4x4 Ising Phase Transition Lanczos engine not loaded.")
 
     g_fields = np.zeros(9, dtype=np.float64)
     e0_site = np.zeros(9, dtype=np.float64)
@@ -2222,8 +1833,6 @@ def run_2d_ising_4x4_phase_transition_cpp(
 def run_lih_8q_uccsd_pes_cpp(max_iters: int = 180) -> Dict[str, Any]:
     """23rd C++20 Engine: 8-Qubit LiH Active-Space (4 Spatial Orbitals / 8 Spin-Orbitals) Exact Sector FCI
     vs Particle-Number-Conserving Givens UCCSD Dissociation PES across R in [1.0, 3.2] Angstrom."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_lih_8q_uccsd_fci_pes_benchmark"):
-        raise RuntimeError("C++20 8Q LiH Givens UCCSD engine not loaded.")
 
     r_ang = np.zeros(9, dtype=np.float64)
     e_rhf = np.zeros(9, dtype=np.float64)
@@ -2284,8 +1893,6 @@ def run_soft_iq_llr_qec_decoder_cpp(
 ) -> Dict[str, Any]:
     """24th C++20 Engine: Analog Soft-Information IQ Log-Likelihood-Ratio (LLR) MAP Spacetime QEC Decoder
     vs Hard-Decision Decoding (Google Quantum AI Nature 2023)."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_soft_iq_llr_qec_decoder_benchmark"):
-        raise RuntimeError("C++20 Soft-IQ LLR QEC decoder kernel not loaded.")
 
     snrs = np.zeros(7, dtype=np.float64)
     p_meas = np.zeros(7, dtype=np.float64)
@@ -2339,8 +1946,6 @@ def run_soft_iq_llr_qec_decoder_cpp(
 def run_quantum_annealing_cd_12q_cpp() -> Dict[str, Any]:
     """25th C++20 Engine: 12-Qubit (4,096-Dim) Adiabatic Quantum Annealing vs Counterdiabatic (CD/STA)
     Frustrated Spin-Glass Solver (Claeys et al. PRL 2019)."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_quantum_annealing_cd_12q_benchmark"):
-        raise RuntimeError("C++20 12Q Counterdiabatic Quantum Annealing kernel not loaded.")
 
     times = np.zeros(7, dtype=np.float64)
     p_ad = np.zeros(7, dtype=np.float64)
@@ -2399,8 +2004,6 @@ def ec_affine_scalar_mul_cpp(
     scalar_k: int,
 ) -> Dict[str, Any]:
     """Compute Q = [scalar_k] * P on E(F_p): y^2 = x^3 + a*x + b (mod p) via C++20 kernel."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_ec_affine_scalar_mul"):
-        raise RuntimeError("C++20 elliptic-curve arithmetic kernel not loaded.")
     out_x = ctypes.c_int32(0)
     out_y = ctypes.c_int32(0)
     out_inf = ctypes.c_int32(0)
@@ -2436,8 +2039,6 @@ def run_shor_ecdlp_statevector_cpp(
 ) -> Dict[str, Any]:
     """26th C++20 Engine (Part A): Genuine 2^(2m + q_pt) complex statevector simulation of
     Shor's Elliptic Curve Discrete Logarithm (ECDLP) over E(F_p) with exact 2D Inverse QFT."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_shor_ecdlp_statevector"):
-        raise RuntimeError("C++20 Shor ECDLP statevector engine not loaded.")
 
     m = int(register_bits)
     if m < 3 or m > 6:
@@ -2604,8 +2205,6 @@ def run_grover_pow_preimage_cpp(
 ) -> Dict[str, Any]:
     """26th C++20 Engine (Part B): Exact n-qubit (4..16Q) AVX2/OpenMP statevector Grover search
     for ARX micro-hash PoW / HASH160 preimages with >= difficulty_zero_bits leading zeros."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_grover_pow_preimage"):
-        raise RuntimeError("C++20 Grover PoW statevector engine not loaded.")
 
     nq = int(n_qubits)
     dz = int(difficulty_zero_bits)
@@ -2707,8 +2306,6 @@ def run_ftqc_bitcoin_resource_estimate_cpp(
 ) -> Dict[str, Any]:
     """26th C++20 Engine (Part C): Peer-reviewed FTQC physical resource & runtime estimator
     for 256-bit Bitcoin secp256k1 vs 600s mempool & 3600s congestion windows across 4 QEC architectures."""
-    if _CORE.lib is None or not hasattr(_CORE.lib, "qv_ftqc_bitcoin_resource_estimate"):
-        raise RuntimeError("C++20 FTQC Bitcoin resource estimator kernel not loaded.")
 
     p_err = float(physical_error_rate)
     t_cyc = float(cycle_time_ns)

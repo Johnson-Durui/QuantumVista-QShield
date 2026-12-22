@@ -19,16 +19,10 @@
 #include <numeric>
 #include <vector>
 
-#ifdef _OPENMP
-  #include <omp.h>
-#endif
 
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
 
+
+#include "qv_common.h"
 namespace {
 
 using cd = std::complex<double>;
@@ -71,7 +65,7 @@ void apply_pauli_hamiltonian(
 ) {
     const int64_t n_dim = static_cast<int64_t>(dim);
     const size_t n_terms = terms.size();
-    #pragma omp parallel for schedule(static) if(dim >= 512)
+    QV_OMP(omp parallel for schedule(static) if(dim >= 512))
     for (int64_t r = 0; r < n_dim; ++r) {
         const uint32_t ru = static_cast<uint32_t>(r);
         cd acc(0.0, 0.0);
@@ -225,7 +219,7 @@ QV_API int32_t qv_lanczos_pauli_fci(
         // alpha_j = Re(<q_j | w>)
         double a_re = 0.0;
         const int64_t n_dim = static_cast<int64_t>(dim);
-        #pragma omp parallel for reduction(+:a_re) schedule(static) if(dim >= 512)
+        QV_OMP(omp parallel for reduction(+:a_re) schedule(static) if(dim >= 512))
         for (int64_t i = 0; i < n_dim; ++i) {
             a_re += (std::conj(Q[static_cast<size_t>(j)][static_cast<size_t>(i)]) * w[static_cast<size_t>(i)]).real();
         }
@@ -236,14 +230,14 @@ QV_API int32_t qv_lanczos_pauli_fci(
             for (int k = 0; k <= j; ++k) {
                 double ov_re = 0.0, ov_im = 0.0;
                 const auto& qk = Q[static_cast<size_t>(k)];
-                #pragma omp parallel for reduction(+:ov_re,ov_im) schedule(static) if(dim >= 512)
+                QV_OMP(omp parallel for reduction(+:ov_re,ov_im) schedule(static) if(dim >= 512))
                 for (int64_t i = 0; i < n_dim; ++i) {
                     const cd p = std::conj(qk[static_cast<size_t>(i)]) * w[static_cast<size_t>(i)];
                     ov_re += p.real();
                     ov_im += p.imag();
                 }
                 const cd ov(ov_re, ov_im);
-                #pragma omp parallel for schedule(static) if(dim >= 512)
+                QV_OMP(omp parallel for schedule(static) if(dim >= 512))
                 for (int64_t i = 0; i < n_dim; ++i) {
                     w[static_cast<size_t>(i)] -= ov * qk[static_cast<size_t>(i)];
                 }
@@ -251,7 +245,7 @@ QV_API int32_t qv_lanczos_pauli_fci(
         }
 
         double b_sq = 0.0;
-        #pragma omp parallel for reduction(+:b_sq) schedule(static) if(dim >= 512)
+        QV_OMP(omp parallel for reduction(+:b_sq) schedule(static) if(dim >= 512))
         for (int64_t i = 0; i < n_dim; ++i) b_sq += std::norm(w[static_cast<size_t>(i)]);
         const double b_val = std::sqrt(b_sq);
 
@@ -260,7 +254,7 @@ QV_API int32_t qv_lanczos_pauli_fci(
 
         std::vector<cd> q_next(dim);
         const double inv_b = 1.0 / b_val;
-        #pragma omp parallel for schedule(static) if(dim >= 512)
+        QV_OMP(omp parallel for schedule(static) if(dim >= 512))
         for (int64_t i = 0; i < n_dim; ++i) q_next[static_cast<size_t>(i)] = w[static_cast<size_t>(i)] * inv_b;
         Q.push_back(std::move(q_next));
     }
@@ -284,7 +278,7 @@ QV_API int32_t qv_lanczos_pauli_fci(
     // Reconstruct ground state |psi0> = sum_{k=0}^{m_used-1} evecs[k, 0] * Q[k]
     std::vector<cd> psi0(dim, cd(0.0, 0.0));
     const int64_t n_dim = static_cast<int64_t>(dim);
-    #pragma omp parallel for schedule(static) if(dim >= 512)
+    QV_OMP(omp parallel for schedule(static) if(dim >= 512))
     for (int64_t i = 0; i < n_dim; ++i) {
         cd acc(0.0, 0.0);
         for (int k = 0; k < m_used; ++k) {
@@ -298,7 +292,7 @@ QV_API int32_t qv_lanczos_pauli_fci(
     apply_pauli_hamiltonian(terms, psi0, h_psi0, dim);
     const double e0 = evals[0];
     double res_sq = 0.0;
-    #pragma omp parallel for reduction(+:res_sq) schedule(static) if(dim >= 512)
+    QV_OMP(omp parallel for reduction(+:res_sq) schedule(static) if(dim >= 512))
     for (int64_t i = 0; i < n_dim; ++i) {
         res_sq += std::norm(h_psi0[static_cast<size_t>(i)] - e0 * psi0[static_cast<size_t>(i)]);
     }
@@ -308,7 +302,7 @@ QV_API int32_t qv_lanczos_pauli_fci(
     for (int32_t q = 0; q < num_qubits; ++q) {
         const uint32_t bit = 1U << static_cast<unsigned>(q);
         double z_acc = 0.0;
-        #pragma omp parallel for reduction(+:z_acc) schedule(static) if(dim >= 512)
+        QV_OMP(omp parallel for reduction(+:z_acc) schedule(static) if(dim >= 512))
         for (int64_t i = 0; i < n_dim; ++i) {
             const double p = std::norm(psi0[static_cast<size_t>(i)]);
             z_acc += (static_cast<uint32_t>(i) & bit) ? -p : p;

@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .. import __version__
-from ..cli import EXPECTED_CPP20_SYMBOLS, run_doctor_check
+from ..cli import run_doctor_check
+from ..native import EXPORTED_SYMBOLS as EXPECTED_CPP20_SYMBOLS
 from ..hardware import is_qcontrolos_bridge_available
 
 

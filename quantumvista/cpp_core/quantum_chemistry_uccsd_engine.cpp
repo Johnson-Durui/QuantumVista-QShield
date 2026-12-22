@@ -24,16 +24,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API __declspec(dllexport)
-#else
-#define QV_API __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -320,7 +311,7 @@ QV_API int32_t qv_lih_8q_uccsd_fci_pes_benchmark(
     double max_ndn_err = 0.0;
     double max_norm_err = 0.0;
 
-    #pragma omp parallel for schedule(static)
+    QV_OMP(omp parallel for schedule(static))
     for (int idx = 0; idx < 9; ++idx) {
         const double r = r_grid[idx];
         out_r_ang[idx] = r;
@@ -428,7 +419,7 @@ QV_API int32_t qv_lih_8q_uccsd_fci_pes_benchmark(
         out_e_uccsd[idx] = e_uccsd;
         out_err_mha[idx] = err_mha;
 
-        #pragma omp critical
+        QV_OMP(omp critical)
         {
             max_norm_err = std::max(max_norm_err, std::abs(norm2 - 1.0));
             max_nup_err = std::max(max_nup_err, std::abs(n_up - 1.0));
