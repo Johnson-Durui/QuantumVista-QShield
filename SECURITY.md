@@ -10,9 +10,9 @@ This repository hosts two pure-software flagships — **QuantumVista Studio `v9.
 
 | Product | Version | Security fixes |
 | :--- | :---: | :---: |
-| QuantumVista Studio (`01-quantum-cloud-platform/`) | `9.0.x` | Yes |
+| QuantumVista Studio (`quantumvista/`) | `9.0.x` | Yes |
 | QuantumVista Studio | `< 9.0` | No (please upgrade) |
-| QShield PQC Enterprise (`02-pqc-security-platform/`) | `2.0.x` | Yes |
+| QShield PQC Enterprise (`qshield/`) | `2.0.x` | Yes |
 | QShield PQC Enterprise | `< 2.0` | No (please upgrade) |
 
 ## 2. Reporting a Vulnerability (Responsible Disclosure)
@@ -34,7 +34,7 @@ We credit reporters in [`CHANGELOG.md`](CHANGELOG.md) unless anonymity is reques
 
 ### In scope
 
-- Memory-safety bugs in any of the 33 C++20 engines (`01-quantum-cloud-platform/cpp_core/*.cpp`, `02-pqc-security-platform/cpp_core/*.cpp`): out-of-bounds read/write, use-after-free, integer overflow on attacker-controlled sizes.
+- Memory-safety bugs in any of the 33 C++20 engines (`quantumvista/cpp_core/*.cpp`, `qshield/cpp_core/*.cpp`): out-of-bounds read/write, use-after-free, integer overflow on attacker-controlled sizes.
 - Cryptographic correctness flaws: KAT mismatches, ML-KEM FO implicit-rejection bypass, ML-DSA / SLH-DSA / BIP-340 / ECDSA forgery or 1-bit-tamper acceptance, non-constant-time secret comparisons, missing secret zeroization, RFC 6979 nonce bias.
 - Hybrid BIP-360 / `P2QRH` witness binding failures (classical signature, PQC signature, or sighash accepted after tampering).
 - API flaws: path traversal in CBOM workspace scanning, authentication/RBAC bypass, KMS audit-chain forgery, injection, SSRF, unbounded resource consumption (DoS) on public endpoints.

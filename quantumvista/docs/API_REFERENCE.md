@@ -42,7 +42,7 @@ python -m quantumvista serve --host 127.0.0.1 --port 8765
 - `POST /api/v1/qec/evaluate` · `/surface-code` · `/surface-threshold` · `/spacetime` · `/circuit-level-sweep` · `/qldpc` — 6 大容错量子纠错家族与 Stim `.dem` 导出
 - `GET /api/v1/solvers/catalog` — 默认返回 **4 大纯计算领域（`47` 求解器）**：`chemistry`（`7`）、`optimization`（`10`）、`many_body`（`11`）、`mitigation`（`19`）；传入 `?include_legacy=true` 可查询全部 `50` 模式
 - `POST /api/v1/algorithms/advanced` — 统一调度全部量子物理、化学、优化与容错纠错算法引擎
-- `POST /api/v1/security/pqc` · `/hybrid-qkd-pqc` · `/qkms` · `GET /api/v1/security/keys` — 历史向后兼容安全仿真接口（独立企业级 PQC 安全平台见 `02-pqc-security-platform/`）
+- `POST /api/v1/security/pqc` · `/hybrid-qkd-pqc` · `/qkms` · `GET /api/v1/security/keys` — 历史向后兼容安全仿真接口（独立企业级 PQC 安全平台见 `qshield/`）
 
 ## 四、v9.0 量子密码分析与比特币 FTQC 实验室（`4` 规范路由 · 无需 `X-API-Key`）
 

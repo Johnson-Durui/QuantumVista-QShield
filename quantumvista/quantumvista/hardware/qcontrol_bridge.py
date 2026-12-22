@@ -11,7 +11,7 @@ End-to-end full-stack bridge connecting Cloud Algorithm/Compiler layer to Indust
 Graceful standalone portability:
   If sibling repository `../02-quantum-control-host` is available on disk, executes directly on
   QControlOS's native C++20 `qcontrolos_dsp.dll` FPGA VM; otherwise falls back cleanly to a
-  self-contained pulse-schedule & statevector emulation so `01-quantum-cloud-platform` remains
+  self-contained pulse-schedule & statevector emulation so `quantumvista` remains
   100% standalone-runnable.
 """
 

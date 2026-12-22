@@ -4,8 +4,8 @@ All notable changes to this portfolio are documented here. The format follows [K
 
 | Product | Current | Native C++20 engines |
 | :--- | :---: | :---: |
-| QuantumVista Studio (`01-quantum-cloud-platform/`) | **`9.0.0`** | **26** |
-| QShield PQC Enterprise (`02-pqc-security-platform/`) | **`2.0.0`** | **7** (zero-dependency) |
+| QuantumVista Studio (`quantumvista/`) | **`9.0.0`** | **26** |
+| QShield PQC Enterprise (`qshield/`) | **`2.0.0`** | **7** (zero-dependency) |
 | **Portfolio total** | — | **33** C++20 AVX2/OpenMP engines |
 
 ---

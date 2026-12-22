@@ -12,8 +12,8 @@
 
 ## Affected areas
 
-- [ ] `01-quantum-cloud-platform/` (QuantumVista Studio `v9.0.x`)
-- [ ] `02-pqc-security-platform/` (QShield PQC Enterprise `v2.0.x`)
+- [ ] `quantumvista/` (QuantumVista Studio `v9.0.x`)
+- [ ] `qshield/` (QShield PQC Enterprise `v2.0.x`)
 - [ ] `docs/` · `scripts/` · `.github/`
 
 ## Verification (paste the summary lines)

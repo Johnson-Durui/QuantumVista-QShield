@@ -73,7 +73,7 @@ def test_scan_workspace_real_directory(client: InProcessASGIClient) -> None:
 @pytest.mark.parametrize(
     "bad_path",
     [
-        "../01-quantum-cloud-platform",
+        "../quantumvista",
         "..\\..\\Windows\\System32",
         "C:\\Windows\\System32",
         "/etc/passwd",

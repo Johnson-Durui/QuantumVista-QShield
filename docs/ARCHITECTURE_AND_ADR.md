@@ -62,7 +62,7 @@
 
 ### ADR-011：零外部依赖 C++20 密码内核（FIPS 202/203/204/205 + X25519 + AES-256-GCM）
 - **背景**：依赖系统 OpenSSL 版本会导致不同操作系统/容器下 ML-KEM/ML-DSA/SLH-DSA 符号缺失与部署碎片化。
-- **决策**：在 `02-pqc-security-platform/cpp_core/` 从零编写 7 个严格零告警（`/W4 /WX`）C++20 引擎，完整覆盖 Keccak/SHA3/SHAKE/HKDF、SP 800-38D AES-256-GCM、RFC 7748 X25519、FIPS 203 ML-KEM、FIPS 204 ML-DSA、FIPS 205 SLH-DSA，以及 v2.0 新增的 SHA-256 / RIPEMD-160 / `secp256k1` / RFC 6979 / BIP-340 / BIP-360，并构建 `100/100` 项独立官方 KAT 与 1-bit 篡改验证。
+- **决策**：在 `qshield/cpp_core/` 从零编写 7 个严格零告警（`/W4 /WX`）C++20 引擎，完整覆盖 Keccak/SHA3/SHAKE/HKDF、SP 800-38D AES-256-GCM、RFC 7748 X25519、FIPS 203 ML-KEM、FIPS 204 ML-DSA、FIPS 205 SLH-DSA，以及 v2.0 新增的 SHA-256 / RIPEMD-160 / `secp256k1` / RFC 6979 / BIP-340 / BIP-360，并构建 `100/100` 项独立官方 KAT 与 1-bit 篡改验证。
 - **结果**：单文件 `qshield_pqc_core.dll/.so` 零依赖开箱运行，ML-KEM-768 达 `14.9M poly/s`（`109.4k enc/s`）。
 
 ### ADR-012：IETF 混合加密信封（`X25519 + ML-KEM-768 + HKDF-SHA3-256 + AES-256-GCM`）与恒定时间防篡改
@@ -87,7 +87,7 @@
 
 ### ADR-016：双纯软件独立仓库边界与共享 CI 质量门禁
 - **背景**：量子计算研发平台与企业信息安全 PQC 平台分属不同产品线与受众群体。
-- **决策**：将 `01-quantum-cloud-platform/`（QuantumVista Studio `v9.0.0`）与 `02-pqc-security-platform/`（量盾 QShield PQC `v2.0.0`）解耦为两个完全独立、各自拥有 Git 历史、`.venv`、Dockerfile 与 GitHub Actions CI 的纯软件仓库，同时由根目录 17 阶段 `scripts/verify_all.ps1` 与 33 引擎 `scripts/audit_portfolio_strict.py` 统一把关。
+- **决策**：将 `quantumvista/`（QuantumVista Studio `v9.0.0`）与 `qshield/`（量盾 QShield PQC `v2.0.0`）解耦为两个完全独立、各自拥有 Git 历史、`.venv`、Dockerfile 与 GitHub Actions CI 的纯软件仓库，同时由根目录 17 阶段 `scripts/verify_all.ps1` 与 33 引擎 `scripts/audit_portfolio_strict.py` 统一把关。
 - **结果**：两套产品既可完全独立开源分发，也可通过根 `docker-compose.yml` 一键联合启动。
 
 ---

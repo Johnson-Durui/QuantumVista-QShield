@@ -15,8 +15,8 @@
 
 **Two completely standalone, zero-hardware-dependency, production-grade open-source pure-software flagship platforms**: delivering **`33` zero-warning (`/W4 /WX`) native C++20 AVX2+FMA+OpenMP engines** (`26` quantum simulation / QEC / cryptanalysis engines + `7` zero-dependency post-quantum cryptographic engines), **`74,181` lines of effective code** (`197` Python files with **`0` AST security findings**), **`89` canonical FastAPI / WebSocket / Prometheus endpoints** (`56` + `33`; `90` total routes incl. `/api/health`), **`229` automated tests passing** (`154` + `6` + `69`, `0` failures), **`19/19` runnable end-to-end examples**, and two **code-split React 18 / TypeScript dual-theme (Dark & Light) scientific consoles**:
 
-1. **[`01-quantum-cloud-platform/`](01-quantum-cloud-platform/README.md) — QuantumVista Studio `v9.0.0`** (`:8765`, `26` C++20 engines): 5-engine heterogeneous simulation fabric, 6 fault-tolerant QEC families, multi-level SABRE/ZX compiler, 3-way custom noise & gate-folding ZNE comparison, real CSV/JSON business optimization solvers, and the **v9.0 Quantum Cryptanalysis & Bitcoin FTQC Lab** (exact quantum statevector simulation of **Shor's Elliptic Curve Discrete Logarithm (`ECDLP`) with 2D Inverse QFT**, **Grover PoW pre-image amplitude amplification**, and **4-architecture FTQC physical resource estimates for 256-bit `secp256k1` vs Bitcoin's 600 s mempool window**).
-2. **[`02-pqc-security-platform/`](02-pqc-security-platform/README.md) — QShield PQC Enterprise `v2.0.0`** (`:8788`, `7` zero-dependency C++20 engines): zero-OpenSSL NIST FIPS 202/203/204/205 + SP 800-38D AES-256-GCM + RFC 7748 X25519, CycloneDX 1.6 CBOM scanner, tamper-evident hash-chained KMS, IETF hybrid envelope gateway, 3-tier PQC PKI, and the **v2.0 Bitcoin Post-Quantum Lab** (from-scratch 256-bit `secp256k1` / RFC 6979 ECDSA / BIP-340 Schnorr / SHA-256d / RIPEMD-160, all-format address public-key exposure matrix, UTXO portfolio audit & 600 s Poisson mempool RBF sniping simulator, and **BIP-360 / `P2QRH` dual-bound hybrid migration witnesses with 1-bit tamper interception**).
+1. **[`quantumvista/`](quantumvista/README.md) — QuantumVista Studio `v9.0.0`** (`:8765`, `26` C++20 engines): 5-engine heterogeneous simulation fabric, 6 fault-tolerant QEC families, multi-level SABRE/ZX compiler, 3-way custom noise & gate-folding ZNE comparison, real CSV/JSON business optimization solvers, and the **v9.0 Quantum Cryptanalysis & Bitcoin FTQC Lab** (exact quantum statevector simulation of **Shor's Elliptic Curve Discrete Logarithm (`ECDLP`) with 2D Inverse QFT**, **Grover PoW pre-image amplitude amplification**, and **4-architecture FTQC physical resource estimates for 256-bit `secp256k1` vs Bitcoin's 600 s mempool window**).
+2. **[`qshield/`](qshield/README.md) — QShield PQC Enterprise `v2.0.0`** (`:8788`, `7` zero-dependency C++20 engines): zero-OpenSSL NIST FIPS 202/203/204/205 + SP 800-38D AES-256-GCM + RFC 7748 X25519, CycloneDX 1.6 CBOM scanner, tamper-evident hash-chained KMS, IETF hybrid envelope gateway, 3-tier PQC PKI, and the **v2.0 Bitcoin Post-Quantum Lab** (from-scratch 256-bit `secp256k1` / RFC 6979 ECDSA / BIP-340 Schnorr / SHA-256d / RIPEMD-160, all-format address public-key exposure matrix, UTXO portfolio audit & 600 s Poisson mempool RBF sniping simulator, and **BIP-360 / `P2QRH` dual-bound hybrid migration witnesses with 1-bit tamper interception**).
 
 > [!IMPORTANT]
 > **Defensive Research & Ethical Boundary**: The Shor ECDLP statevector simulator operates strictly on toy-scale prime-field curves ($3 \le m \le 5$ control register bits per scalar) via classical statevector simulation; it is mathematically incapable of attacking any real 256-bit `secp256k1` private key. The UTXO auditor evaluates synthetic presets by script type only and never connects to the Bitcoin network or broadcasts transactions. See [`SECURITY.md`](SECURITY.md).
@@ -46,17 +46,17 @@ flowchart LR
 
 > Captured from live headless browser sessions (`1440×900`, Dark & Light themes) backed by the running FastAPI services and native C++20 DLLs, with zero console errors, zero unexpected HTTP errors, and zero horizontal overflow.
 
-### 01 · QuantumVista Studio `v9.0.0` (`01-quantum-cloud-platform/`)
-![QuantumVista Studio v9.0 Quantum Cryptanalysis & Bitcoin FTQC Lab](01-quantum-cloud-platform/docs/screenshots/qv_v9_dark_cryptanalysis.png)
-![QuantumVista Studio Compute Overview & Noise Topologies](01-quantum-cloud-platform/docs/screenshots/qv_v8_dark_overview.png)
-![QuantumVista Studio 3-Way Custom Noise & ZNE Fidelity Comparison](01-quantum-cloud-platform/docs/screenshots/qv_v8_dark_noise_zne.png)
-![QuantumVista Studio Real CSV Portfolio Markowitz QAOA & Efficient Frontier](01-quantum-cloud-platform/docs/screenshots/qv_v8_dark_business_portfolio.png)
+### 01 · QuantumVista Studio `v9.0.0` (`quantumvista/`)
+![QuantumVista Studio v9.0 Quantum Cryptanalysis & Bitcoin FTQC Lab](quantumvista/docs/screenshots/qv_v9_dark_cryptanalysis.png)
+![QuantumVista Studio Compute Overview & Noise Topologies](quantumvista/docs/screenshots/qv_v8_dark_overview.png)
+![QuantumVista Studio 3-Way Custom Noise & ZNE Fidelity Comparison](quantumvista/docs/screenshots/qv_v8_dark_noise_zne.png)
+![QuantumVista Studio Real CSV Portfolio Markowitz QAOA & Efficient Frontier](quantumvista/docs/screenshots/qv_v8_dark_business_portfolio.png)
 
-### 02 · QShield PQC Enterprise `v2.0.0` (`02-pqc-security-platform/`)
-![QShield v2.0 Bitcoin Post-Quantum Lab & BIP-360 P2QRH Hybrid Migration](02-pqc-security-platform/docs/screenshots/qshield_v2_dark_bitcoin_lab.png)
-![QShield Security Posture & Mosca HNDL Timeline](02-pqc-security-platform/docs/screenshots/qshield_v1_dark_overview.png)
-![QShield CBOM Cryptographic Discovery & Migration Diff](02-pqc-security-platform/docs/screenshots/qshield_v1_dark_cbom_diff.png)
-![QShield 3-Tier Post-Quantum PKI Trust Chain](02-pqc-security-platform/docs/screenshots/qshield_v1_dark_pki_chain.png)
+### 02 · QShield PQC Enterprise `v2.0.0` (`qshield/`)
+![QShield v2.0 Bitcoin Post-Quantum Lab & BIP-360 P2QRH Hybrid Migration](qshield/docs/screenshots/qshield_v2_dark_bitcoin_lab.png)
+![QShield Security Posture & Mosca HNDL Timeline](qshield/docs/screenshots/qshield_v1_dark_overview.png)
+![QShield CBOM Cryptographic Discovery & Migration Diff](qshield/docs/screenshots/qshield_v1_dark_cbom_diff.png)
+![QShield 3-Tier Post-Quantum PKI Trust Chain](qshield/docs/screenshots/qshield_v1_dark_pki_chain.png)
 
 ---
 
@@ -64,8 +64,8 @@ flowchart LR
 
 | Directory | Flagship Product | Core Domains & Scope | Verified Architecture & Test Telemetry | Default URL |
 | :--- | :--- | :--- | :--- | :---: |
-| **[01-quantum-cloud-platform/](01-quantum-cloud-platform/README.md)** | **QuantumVista Studio `v9.0.0`** | **Pure-software quantum simulation, multi-level compiler, 6-family FTQC QEC, real CSV quantum optimization, Shor ECDLP & Grover Bitcoin cryptanalysis** | **`52,833` SLOC** · **26 C++20 AVX2/FMA/OpenMP engines (`9,370` C++ SLOC)** · **`56` canonical REST/WS routes** (`57` total) · **47 compute solvers + 3 CSV business solvers + 3 cryptanalysis engines** · **`154` Pytest + `6` Node** · **`14/14` examples** | `http://127.0.0.1:8765` |
-| **[02-pqc-security-platform/](02-pqc-security-platform/README.md)** | **QShield PQC Enterprise `v2.0.0`** | **Enterprise PQC security & migration (CBOM scanner, hash-chained KMS, hybrid envelope gateway, 3-tier PQC PKI, Bitcoin `secp256k1` exposure audit & BIP-360 `P2QRH` hybrid witnesses)** | **`21,348` SLOC** · **7 zero-dependency C++20 AVX2+OpenMP crypto engines (`6,040` C++ SLOC)** · **`100/100` NIST/RFC/BIP KATs** · **`33` production REST/WS routes** · **`69` Pytest** · **`5/5` examples** | `http://127.0.0.1:8788` |
+| **[quantumvista/](quantumvista/README.md)** | **QuantumVista Studio `v9.0.0`** | **Pure-software quantum simulation, multi-level compiler, 6-family FTQC QEC, real CSV quantum optimization, Shor ECDLP & Grover Bitcoin cryptanalysis** | **`52,833` SLOC** · **26 C++20 AVX2/FMA/OpenMP engines (`9,370` C++ SLOC)** · **`56` canonical REST/WS routes** (`57` total) · **47 compute solvers + 3 CSV business solvers + 3 cryptanalysis engines** · **`154` Pytest + `6` Node** · **`14/14` examples** | `http://127.0.0.1:8765` |
+| **[qshield/](qshield/README.md)** | **QShield PQC Enterprise `v2.0.0`** | **Enterprise PQC security & migration (CBOM scanner, hash-chained KMS, hybrid envelope gateway, 3-tier PQC PKI, Bitcoin `secp256k1` exposure audit & BIP-360 `P2QRH` hybrid witnesses)** | **`21,348` SLOC** · **7 zero-dependency C++20 AVX2+OpenMP crypto engines (`6,040` C++ SLOC)** · **`100/100` NIST/RFC/BIP KATs** · **`33` production REST/WS routes** · **`69` Pytest** · **`5/5` examples** | `http://127.0.0.1:8788` |
 
 ---
 
@@ -73,7 +73,7 @@ flowchart LR
 
 Every number below is **100% directly measured** on a 20-logical-core Intel x86-64 AVX2/FMA workstation (`MSVC 2022 /O2 /arch:AVX2 /openmp /std:c++20 /utf-8`, **`33/33` engines compiled cleanly under `/W4 /WX` with zero warnings** in `74.88 s`, `197` Python files with **`0` AST security warnings**, combined **`74,181` SLOC**). Machine-readable reports:
 - [`docs/AUDIT_REPORT_33_ENGINES.json`](docs/AUDIT_REPORT_33_ENGINES.json)
-- [`01-quantum-cloud-platform/benchmarks/results_20core.json`](01-quantum-cloud-platform/benchmarks/results_20core.json)
+- [`quantumvista/benchmarks/results_20core.json`](quantumvista/benchmarks/results_20core.json)
 
 ### Flagship 1 — QuantumVista Studio `v9.0.0` (`26` C++20 Engines · Simulation, QEC & Cryptanalysis)
 
@@ -113,8 +113,8 @@ Every number below is **100% directly measured** on a 20-logical-core Intel x86-
 - **[docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md)** — Full **33-engine** 20-core benchmark, KAT & strict `/W4 /WX` audit report
 - **[docs/ARCHITECTURE_AND_ADR.md](docs/ARCHITECTURE_AND_ADR.md)** — **19 Architecture Decision Records (ADRs)** across both flagships
 - **[docs/API_REFERENCE.md](docs/API_REFERENCE.md)** — Complete **`89` canonical endpoints** (`90` total routes) REST & WebSocket specification (`:8765` and `:8788`)
-- **[01-quantum-cloud-platform/docs/ARCHITECTURE.md](01-quantum-cloud-platform/docs/ARCHITECTURE.md)** — QuantumVista Studio `v9.0.0` system architecture whitepaper
-- **[02-pqc-security-platform/docs/ARCHITECTURE.md](02-pqc-security-platform/docs/ARCHITECTURE.md)** — QShield PQC Enterprise `v2.0.0` cryptographic engineering whitepaper
+- **[quantumvista/docs/ARCHITECTURE.md](quantumvista/docs/ARCHITECTURE.md)** — QuantumVista Studio `v9.0.0` system architecture whitepaper
+- **[qshield/docs/ARCHITECTURE.md](qshield/docs/ARCHITECTURE.md)** — QShield PQC Enterprise `v2.0.0` cryptographic engineering whitepaper
 - **[SECURITY.md](SECURITY.md)** · **[CONTRIBUTING.md](CONTRIBUTING.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[CITATION.cff](CITATION.cff)** · **[LICENSE](LICENSE)** — Responsible disclosure, defensive ethics policy, contribution standards, CFF 1.2.0 citation metadata & MIT License
 
 ---
@@ -136,14 +136,14 @@ python launch_flagship.py --both --open
 
 ```bash
 # 1. QuantumVista Studio v9.0.0 (Port 8765 · 26 C++20 engines · Shor ECDLP & Grover Lab · 14 examples)
-cd 01-quantum-cloud-platform
+cd quantumvista
 python cpp_core/build_native.py
 python -m quantumvista doctor          # verifies 26/26 C++20 symbols, 5-engine fabric & web_dist
 python examples/14_quantum_bitcoin_ecdlp_shor_and_grover_pow.py
 python -m quantumvista serve --port 8765
 
 # 2. QShield PQC Enterprise v2.0.0 (Port 8788 · 7 zero-dep C++20 crypto engines · Bitcoin PQC Lab · 5 examples)
-cd 02-pqc-security-platform
+cd qshield
 python cpp_core/build_native.py
 python -m qshield doctor               # verifies 7/7 C++20 engines, NIST/RFC/BIP KATs & KMS hash chain
 python examples/05_bitcoin_quantum_audit_and_pqc_migration.py

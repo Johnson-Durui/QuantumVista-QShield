@@ -41,7 +41,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
-SUB_REPOS = ("01-quantum-cloud-platform", "02-pqc-security-platform")
+SUB_REPOS = ("quantumvista", "qshield")
 
 # Directories never scanned for content (dependencies, build output, VCS, caches, runtime data).
 WALK_SKIP_DIRS = {

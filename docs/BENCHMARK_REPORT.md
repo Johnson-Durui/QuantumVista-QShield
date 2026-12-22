@@ -1,6 +1,6 @@
 # 33 引擎纯软件双旗舰 20 核本地实测性能基准与严格审计报告
 
-> **真实性保证**：本报告全部延迟、吞吐、保真度、字节尺寸、密码 KAT 与静态审计指标均在本地 20 逻辑核工作站通过仓库内置脚本 **100% 直接实测**（`scripts/audit_portfolio_strict.py`、`01-quantum-cloud-platform/benchmarks/run_qv4_benchmarks.py`、`python -m qshield bench`）。零估算、零伪造数据。
+> **真实性保证**：本报告全部延迟、吞吐、保真度、字节尺寸、密码 KAT 与静态审计指标均在本地 20 逻辑核工作站通过仓库内置脚本 **100% 直接实测**（`scripts/audit_portfolio_strict.py`、`quantumvista/benchmarks/run_qv4_benchmarks.py`、`python -m qshield bench`）。零估算、零伪造数据。
 
 ---
 
@@ -16,7 +16,7 @@
 | **前端工程工具链** | Node.js `v24.14.0` · TypeScript（`tsc --noEmit` `0` 错误）· Code-Split Vite `5.4.21`（双仓均 `0` 禁用词、`0` Emoji、`0` Unicode 箭头） |
 | **自动化测试与示例** | **`229` 项自动化测试通过（`0` 失败）**：QuantumVista `154` Pytest + `6` Node；QShield `69` Pytest · **`19/19` 可运行示例全通**（`14` QuantumVista + `5` QShield） |
 | **17 阶段一键验证** | [`scripts/verify_all.ps1`](../scripts/verify_all.ps1) — **`17/17` 阶段全绿**（链接/33 引擎 CMake/版本/UI 洁净度 + 双仓 `doctor`/`pytest`/前端 `tsc`+`vite build` + QuantumVista Node/基准/例 13/例 14 + QShield `bench`/`demo`/例 05 + GitHub 开源预检） |
-| **原始机器可读报告** | [`docs/AUDIT_REPORT_33_ENGINES.json`](AUDIT_REPORT_33_ENGINES.json)<br>[`01-quantum-cloud-platform/benchmarks/results_20core.json`](../01-quantum-cloud-platform/benchmarks/results_20core.json) |
+| **原始机器可读报告** | [`docs/AUDIT_REPORT_33_ENGINES.json`](AUDIT_REPORT_33_ENGINES.json)<br>[`quantumvista/benchmarks/results_20core.json`](../quantumvista/benchmarks/results_20core.json) |
 
 ---
 

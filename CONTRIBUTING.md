@@ -10,8 +10,8 @@ Thank you for helping improve **QuantumVista Studio `v9.0.0`** and **QShield PQC
 
 | Path | Product | Stack |
 | :--- | :--- | :--- |
-| `01-quantum-cloud-platform/` | QuantumVista Studio `v9.0.0` (`:8765`) | 26 C++20 engines · Python 3.11 `quantumvista/` · React 18 `frontend/` |
-| `02-pqc-security-platform/` | QShield PQC Enterprise `v2.0.0` (`:8788`) | 7 zero-dependency C++20 engines · Python 3.11 `qshield/` · React 18 `frontend/` |
+| `quantumvista/` | QuantumVista Studio `v9.0.0` (`:8765`) | 26 C++20 engines · Python 3.11 `quantumvista/` · React 18 `frontend/` |
+| `qshield/` | QShield PQC Enterprise `v2.0.0` (`:8788`) | 7 zero-dependency C++20 engines · Python 3.11 `qshield/` · React 18 `frontend/` |
 | `docs/` | Portfolio architecture, API, benchmark, whitepaper, SVG figures | Markdown + SVG |
 | `scripts/` | Verification, strict audit, chart generation, GitHub pre-flight | Python + PowerShell |
 
@@ -22,9 +22,9 @@ Thank you for helping improve **QuantumVista Studio `v9.0.0`** and **QShield PQC
 - Keep virtual environments and `node_modules` **inside each sub-repo** (`01-*/.venv`, `02-*/.venv`, `*/frontend/node_modules`) — they are git-ignored.
 
 ```powershell
-cd 01-quantum-cloud-platform
+cd quantumvista
 python -m venv .venv ; .\.venv\Scripts\pip install -e ".[cloud,dev]"
-cd ..\02-pqc-security-platform
+cd ..\qshield
 python -m venv .venv ; .\.venv\Scripts\pip install -e ".[enterprise,dev]"
 ```
 
@@ -47,7 +47,7 @@ Rules:
 
 ## 4. Zero-OpenSSL PQC & KAT Standard (QShield)
 
-1. **No external crypto libraries** (no OpenSSL, libsodium, libsecp256k1, liboqs) in `02-pqc-security-platform/cpp_core/`.
+1. **No external crypto libraries** (no OpenSSL, libsodium, libsecp256k1, liboqs) in `qshield/cpp_core/`.
 2. Every primitive needs **official Known-Answer Tests**: NIST FIPS 180-4 / 202 / 203 / 204 / 205, SP 800-38D, RFC 7748, RFC 6979, BIP-340 vectors, Bitcoin Core `HASH160` / Bech32 / Bech32m vectors.
 3. Every signature / AEAD / hybrid witness needs **1-bit tamper rejection tests** (message, signature, public key, sighash, tag, nonce, AAD as applicable).
 4. Secret comparisons must be **constant-time**; secret buffers must be **zeroized** on failure paths.

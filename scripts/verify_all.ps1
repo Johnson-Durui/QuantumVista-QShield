@@ -8,10 +8,10 @@
     Executes the complete pure-software dual-repository verification pipeline (17 stages):
       1. Portfolio-wide Markdown link, 33-engine CMake/build_native parity, v9.0.0/v2.0.0
          version parity, and frontend UI-hygiene audit
-      2. QuantumVista Studio v9.0 (01-quantum-cloud-platform):
+      2. QuantumVista Studio v9.0 (quantumvista):
          doctor, pytest -q, Node JS engine tests, frontend tsc --noEmit, Vite build,
          bench-summary, example 13 pure-software, example 14 Shor ECDLP / Grover PoW / FTQC
-      3. QShield PQC Enterprise v2.0 (02-pqc-security-platform):
+      3. QShield PQC Enterprise v2.0 (qshield):
          doctor, pytest -q, CLI bench, CLI demo, example 05 Bitcoin PQC migration,
          frontend tsc --noEmit, Vite build
       4. GitHub open-source pre-flight audit (secrets, tracked caches, OSS files,
@@ -49,9 +49,9 @@ $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONDONTWRITEBYTECODE = "1"
 
 $WorkspaceRoot = Split-Path -Parent $PSScriptRoot
-$QvRoot = Join-Path $WorkspaceRoot "01-quantum-cloud-platform"
+$QvRoot = Join-Path $WorkspaceRoot "quantumvista"
 $QvFrontend = Join-Path $QvRoot "frontend"
-$QsRoot = Join-Path $WorkspaceRoot "02-pqc-security-platform"
+$QsRoot = Join-Path $WorkspaceRoot "qshield"
 $QsFrontend = Join-Path $QsRoot "frontend"
 
 function Resolve-PythonExecutable {

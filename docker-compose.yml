@@ -19,7 +19,7 @@ services:
     labels:
       org.opencontainers.image.title: "QuantumVista Studio"
       org.opencontainers.image.version: "9.0.0"
-    build: ./01-quantum-cloud-platform
+    build: ./quantumvista
     image: quantumvista-studio:9.0.0
     container_name: quantumvista-studio-v9
     depends_on:
@@ -45,7 +45,7 @@ services:
     labels:
       org.opencontainers.image.title: "QShield PQC Enterprise"
       org.opencontainers.image.version: "2.0.0"
-    build: ./02-pqc-security-platform
+    build: ./qshield
     image: qshield-pqc-enterprise:2.0.0
     container_name: qshield-pqc-enterprise
     environment:

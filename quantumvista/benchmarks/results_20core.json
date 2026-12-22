@@ -9,7 +9,7 @@
     "cpp_core_info": {
       "native_cpp_loaded": true,
       "engine_version": "QuantumVista-CPP20-AVX2-FMA-OpenMP-4.0.0",
-      "binary_path": "C:\\Users\\22379\\Desktop\\量子\\01-quantum-cloud-platform\\cpp_core\\quantumvista_core.dll",
+      "binary_path": "C:\\Users\\22379\\Desktop\\量子\\quantumvista\\cpp_core\\quantumvista_core.dll",
       "avx2_fma": true,
       "openmp": true,
       "stabilizer_and_mps": true

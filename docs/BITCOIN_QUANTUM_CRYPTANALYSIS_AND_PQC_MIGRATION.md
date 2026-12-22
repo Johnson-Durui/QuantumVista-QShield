@@ -7,7 +7,7 @@
 | 文档版本 | 1.0（对应 QuantumVista Studio v9.0.0 / QShield PQC Enterprise v2.0.0） |
 | 适用范围 | 本仓库 33 个 C++20 引擎中的密码分析引擎与比特币 PQC 引擎的理论伴随文档 |
 | 性质 | 防御性、教育性技术研究；所有量子攻击仅在玩具曲线上做精确态矢量仿真 |
-| 相关文档 | [项目总览](../README.md) · [基准报告](BENCHMARK_REPORT.md) · [架构与 ADR](ARCHITECTURE_AND_ADR.md) · [API 参考](API_REFERENCE.md) · [QuantumVista](../01-quantum-cloud-platform/README.md) · [QShield](../02-pqc-security-platform/README.md) |
+| 相关文档 | [项目总览](../README.md) · [基准报告](BENCHMARK_REPORT.md) · [架构与 ADR](ARCHITECTURE_AND_ADR.md) · [API 参考](API_REFERENCE.md) · [QuantumVista](../quantumvista/README.md) · [QShield](../qshield/README.md) |
 
 ![Bitcoin quantum threat and PQC migration dashboard](figures/bitcoin_quantum_pqc_dashboard.svg)
 
@@ -563,15 +563,15 @@ witness 字节相当于享受 4 倍折扣，这对体积庞大的 PQC 签名至�
 
 | 理论章节 | 产品 / 引擎 | C ABI / Python 模块 | API 端点 | 测试与示例 |
 |---|---|---|---|---|
-| 第 2.1、3、4 节：群律、Shor ECDLP、2D 逆 QFT、脊线求解 | QuantumVista v9.0.0 `01-quantum-cloud-platform/cpp_core/shor_ecdlp_grover_engine.cpp` | `qv_shor_ecdlp_statevector`（C ABI 仅接收公钥 $Q$，采用 $\lvert x_1,x_2\rangle\lvert x_2 G - x_1 Q\rangle \Rightarrow j_1 + d \cdot j_2 \equiv 0 \pmod r$ 约定）；`quantumvista/simulators/cpp_engines.py`；`quantumvista/verticals/shor_ecdlp_bitcoin.py` | `GET /api/v1/cryptanalysis/presets`；`POST /api/v1/cryptanalysis/ecdlp-shor` | `tests/test_v90_bitcoin_ecdlp_shor_grover.py`；`examples/14_quantum_bitcoin_ecdlp_shor_and_grover_pow.py` |
+| 第 2.1、3、4 节：群律、Shor ECDLP、2D 逆 QFT、脊线求解 | QuantumVista v9.0.0 `quantumvista/cpp_core/shor_ecdlp_grover_engine.cpp` | `qv_shor_ecdlp_statevector`（C ABI 仅接收公钥 $Q$，采用 $\lvert x_1,x_2\rangle\lvert x_2 G - x_1 Q\rangle \Rightarrow j_1 + d \cdot j_2 \equiv 0 \pmod r$ 约定）；`quantumvista/simulators/cpp_engines.py`；`quantumvista/verticals/shor_ecdlp_bitcoin.py` | `GET /api/v1/cryptanalysis/presets`；`POST /api/v1/cryptanalysis/ecdlp-shor` | `tests/test_v90_bitcoin_ecdlp_shor_grover.py`；`examples/14_quantum_bitcoin_ecdlp_shor_and_grover_pow.py` |
 | 第 8.1-8.2 节：Grover、PoW 微哈希预言机 | 同上 | `qv_grover_pow_preimage` | `POST /api/v1/cryptanalysis/grover-pow` | 同上 |
 | 第 5 节：FTQC 资源模型、4 种 QEC 架构 | 同上 | `qv_ftqc_bitcoin_resource_estimate` | `POST /api/v1/cryptanalysis/ftqc-bitcoin-resources` | 同上 |
-| 第 2.2-2.3 节：secp256k1、RFC 6979 ECDSA、BIP-340 Schnorr、SHA-256/SHA256d、RIPEMD-160/HASH160 | QShield v2.0.0 `02-pqc-security-platform/cpp_core/bitcoin_secp256k1_pqc_engine.cpp`（零依赖，4x64 limb） | `qs_bitcoin_secp256k1_kat_selftest` 等；导出声明见 `qshield_export.h` | `GET /api/v1/bitcoin/status` | `tests/test_bitcoin_secp256k1_pqc.py` |
+| 第 2.2-2.3 节：secp256k1、RFC 6979 ECDSA、BIP-340 Schnorr、SHA-256/SHA256d、RIPEMD-160/HASH160 | QShield v2.0.0 `qshield/cpp_core/bitcoin_secp256k1_pqc_engine.cpp`（零依赖，4x64 limb） | `qs_bitcoin_secp256k1_kat_selftest` 等；导出声明见 `qshield_export.h` | `GET /api/v1/bitcoin/status` | `tests/test_bitcoin_secp256k1_pqc.py` |
 | 第 6 节：地址格式与暴露分层 | 同上 + `qshield/bitcoin/`（Base58Check、Bech32、Bech32m） | Python 地址编码器 | `POST /api/v1/bitcoin/keygen-addresses` | `examples/05_bitcoin_quantum_audit_and_pqc_migration.py` |
 | 第 7 节：泊松抢跑模型、组合风险 | `qshield/bitcoin/` UTXO 审计器 | Python 审计与模拟器 | `POST /api/v1/bitcoin/audit-utxos` | 同上 |
 | 第 9 节：P2QRH 混合 witness、SHA3-256 承诺、权重计算、篡改检测 | C++20 引擎 + 既有 FIPS 204/205/202 引擎 | 混合签名/验证 C ABI | `POST /api/v1/bitcoin/hybrid-migrate` | 同上 |
 
-请求/响应 schema 详见 [API_REFERENCE.md](API_REFERENCE.md)，架构决策记录见 [ARCHITECTURE_AND_ADR.md](ARCHITECTURE_AND_ADR.md)，性能与 KAT 结果见 [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md)。两个产品的使用说明分别见 [QuantumVista README](../01-quantum-cloud-platform/README.md) 与 [QShield README](../02-pqc-security-platform/README.md)。
+请求/响应 schema 详见 [API_REFERENCE.md](API_REFERENCE.md)，架构决策记录见 [ARCHITECTURE_AND_ADR.md](ARCHITECTURE_AND_ADR.md)，性能与 KAT 结果见 [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md)。两个产品的使用说明分别见 [QuantumVista README](../quantumvista/README.md) 与 [QShield README](../qshield/README.md)。
 
 **实现说明：**
 

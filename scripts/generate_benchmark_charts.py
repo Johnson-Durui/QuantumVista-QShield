@@ -2,7 +2,7 @@
 Publication-Grade Dark-Mode Vector SVG Scientific Figure Generator
 ==================================================================
 Generates 4 crisp, GitHub-native SVG charts in `docs/figures/` directly from:
-  - Verbatim 20-core telemetry (`01-quantum-cloud-platform/benchmarks/results_20core.json`)
+  - Verbatim 20-core telemetry (`quantumvista/benchmarks/results_20core.json`)
   - Live native C++20 AVX2/FMA/OpenMP DLL evaluations across BOTH pure-software flagships
     (33 C++20 engines in total):
     1. QuantumVista Studio v9.0 (`26` C++20 engines)
@@ -42,8 +42,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 WORKSPACE = Path(__file__).resolve().parents[1]
-QV_ROOT = WORKSPACE / "01-quantum-cloud-platform"
-QS_ROOT = WORKSPACE / "02-pqc-security-platform"
+QV_ROOT = WORKSPACE / "quantumvista"
+QS_ROOT = WORKSPACE / "qshield"
 OUT_DIR = WORKSPACE / "docs" / "figures"
 
 sys.path.insert(0, str(QV_ROOT))

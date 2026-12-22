@@ -31,8 +31,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 WORKSPACE = Path(__file__).resolve().parents[1]
-QV_ROOT = WORKSPACE / "01-quantum-cloud-platform"
-QS_ROOT = WORKSPACE / "02-pqc-security-platform"
+QV_ROOT = WORKSPACE / "quantumvista"
+QS_ROOT = WORKSPACE / "qshield"
 
 QV_VERSION = "9.0.0"
 QV_MINOR = "v9.0"
@@ -126,8 +126,8 @@ def check_markdown_links() -> list[str]:
 def check_cpp_build_parity() -> list[str]:
     errors: list[str] = []
     specs = [
-        ("01-quantum-cloud-platform", QV_ROOT, QV_ENGINES),
-        ("02-pqc-security-platform", QS_ROOT, QS_ENGINES),
+        ("quantumvista", QV_ROOT, QV_ENGINES),
+        ("qshield", QS_ROOT, QS_ENGINES),
     ]
     total_cpp = 0
     for name, root, expected_count in specs:
@@ -207,10 +207,10 @@ def check_version_parity() -> list[str]:
         )
     )
     if QV_VERSION not in qv_readme or QV_MINOR not in qv_readme:
-        errors.append(f"01-quantum-cloud-platform/README.md missing {QV_VERSION} / {QV_MINOR}")
+        errors.append(f"quantumvista/README.md missing {QV_VERSION} / {QV_MINOR}")
     for stale in ("v8.0", "8.0.0", "v7.0", "7.0.0", "v6.0", "6.0.0"):
         if stale in qv_readme:
-            errors.append(f"01-quantum-cloud-platform/README.md still references stale {stale}")
+            errors.append(f"quantumvista/README.md still references stale {stale}")
 
     # QShield PQC Enterprise 2.0.0 parity
     qs_init = _read(QS_ROOT / "qshield" / "__init__.py")
@@ -230,13 +230,13 @@ def check_version_parity() -> list[str]:
         )
     )
     if not qs_readme:
-        errors.append("02-pqc-security-platform/README.md is missing")
+        errors.append("qshield/README.md is missing")
     else:
         if QS_VERSION not in qs_readme or QS_MINOR not in qs_readme:
-            errors.append(f"02-pqc-security-platform/README.md missing {QS_VERSION} / {QS_MINOR}")
+            errors.append(f"qshield/README.md missing {QS_VERSION} / {QS_MINOR}")
         for stale in ("v1.0.0", "QShield v1.0", "Enterprise v1.0"):
             if stale in qs_readme:
-                errors.append(f"02-pqc-security-platform/README.md still references stale '{stale}'")
+                errors.append(f"qshield/README.md still references stale '{stale}'")
 
     # Root bilingual READMEs (Chinese flagship + English flagship) with language switchers
     for fname, switch_target in (("README.md", "README_EN.md"), ("README_EN.md", "README.md")):
@@ -269,7 +269,7 @@ def check_version_parity() -> list[str]:
         ):
             if stale in compose_txt:
                 errors.append(f"Root docker-compose.yml still references stale token '{stale}'")
-        for required in ("quantumvista-studio-v9", "qshield-pqc-enterprise", "02-pqc-security-platform", QV_VERSION, QS_VERSION):
+        for required in ("quantumvista-studio-v9", "qshield-pqc-enterprise", "qshield", QV_VERSION, QS_VERSION):
             if required not in compose_txt:
                 errors.append(f"Root docker-compose.yml missing required token '{required}'")
     else:
@@ -284,7 +284,7 @@ def check_version_parity() -> list[str]:
 
 def check_frontend_ui_hygiene() -> list[str]:
     errors: list[str] = []
-    for name, root in [("01-quantum-cloud-platform", QV_ROOT), ("02-pqc-security-platform", QS_ROOT)]:
+    for name, root in [("quantumvista", QV_ROOT), ("qshield", QS_ROOT)]:
         src_dir = root / "frontend" / "src"
         if not src_dir.is_dir():
             errors.append(f"{name}: missing frontend/src directory")

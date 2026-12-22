@@ -36,8 +36,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 WORKSPACE = Path(__file__).resolve().parents[1]
-QV_ROOT = WORKSPACE / "01-quantum-cloud-platform"
-QS_ROOT = WORKSPACE / "02-pqc-security-platform"
+QV_ROOT = WORKSPACE / "quantumvista"
+QS_ROOT = WORKSPACE / "qshield"
 REPORT_PATH = WORKSPACE / "docs" / "AUDIT_REPORT_33_ENGINES.json"
 
 QV_ENGINES = 26
@@ -87,9 +87,9 @@ def audit_cpp20_strict_w4_wx() -> Dict[str, Any]:
 
     targets: List[tuple[str, Path]] = []
     for f in sorted((QV_ROOT / "cpp_core").glob("*.cpp")):
-        targets.append(("01-quantum-cloud-platform", f))
+        targets.append(("quantumvista", f))
     for f in sorted((QS_ROOT / "cpp_core").glob("*.cpp")):
-        targets.append(("02-pqc-security-platform", f))
+        targets.append(("qshield", f))
 
     t0 = time.perf_counter()
     results: List[Dict[str, Any]] = []
@@ -214,7 +214,7 @@ def audit_python_ast_and_sloc() -> Dict[str, Any]:
     findings: List[Dict[str, Any]] = []
     repo_stats: Dict[str, Any] = {}
 
-    for name, root in [("01-quantum-cloud-platform", QV_ROOT), ("02-pqc-security-platform", QS_ROOT)]:
+    for name, root in [("quantumvista", QV_ROOT), ("qshield", QS_ROOT)]:
         py_files = _iter_source_files(root, (".py",))
         cpp_files = _iter_source_files(root / "cpp_core", (".cpp", ".hpp", ".h"))
         ts_files = _iter_source_files(root / "frontend" / "src", (".ts", ".tsx"))

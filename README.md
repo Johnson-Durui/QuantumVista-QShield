@@ -15,8 +15,8 @@
 
 **两套完全独立、零硬件依赖、开箱即用的商业级开源纯软件旗舰平台**：合计交付 **`33` 个零告警（`/W4 /WX`）原生 C++20 AVX2+FMA+OpenMP 高性能引擎**（`26` 量子仿真/QEC/密码分析引擎 + `7` 零外部依赖抗量子密码引擎）、**`74,181` 行有效代码**（`197` 个 Python 文件 **`0` 项 AST 安全告警**）、**`89` 个规范 FastAPI / WebSocket / Prometheus 端点**（`56` + `33`；含 `/api/health` 共 `90` 路由）、**`229` 项全绿自动化测试**（`154` + `6` + `69`，`0` 失败）、**`19/19` 端到端可运行示例**，以及两套 **Vite 代码分包 React 18 / TypeScript 深浅双主题专业控制台**：
 
-1. **[`01-quantum-cloud-platform/`](01-quantum-cloud-platform/README.md) — QuantumVista Studio `v9.0.0`**（`:8765`，`26` C++20 引擎）：5 引擎异构仿真织物、6 架构容错量子纠错（FTQC & QEC）、多层级 SABRE/ZX 编译器、三路噪声与 ZNE 对比、真实业务 CSV/JSON 优化求解器，以及 **v9.0 量子破译与比特币 FTQC 实验室**（有限域椭圆曲线 **Shor ECDLP 精确量子态矢 + 二维逆 QFT 私钥恢复**、**Grover PoW 哈希前像振幅放大**、**4 架构 256-bit `secp256k1` 容错资源 vs 比特币 600s 内存池窗口估算**）。
-2. **[`02-pqc-security-platform/`](02-pqc-security-platform/README.md) — 量盾 QShield PQC Enterprise `v2.0.0`**（`:8788`，`7` 零依赖 C++20 密码引擎）：零 OpenSSL 自研 FIPS 202/203/204/205 + AES-256-GCM + X25519、CycloneDX 1.6 CBOM 密码资产扫描、防篡改哈希链 KMS、IETF 混合加密信封、3 级 PQC PKI，以及 **v2.0 比特币抗量子实验室**（从零实现 256-bit `secp256k1` / RFC 6979 ECDSA / BIP-340 Schnorr / SHA-256d / RIPEMD-160、全格式地址公钥暴露透视、UTXO 组合风险与 10 分钟内存池抢跑泊松仿真、**BIP-360 / `P2QRH` 双重抗量子混合迁移签名与 1-bit 篡改拦截**）。
+1. **[`quantumvista/`](quantumvista/README.md) — QuantumVista Studio `v9.0.0`**（`:8765`，`26` C++20 引擎）：5 引擎异构仿真织物、6 架构容错量子纠错（FTQC & QEC）、多层级 SABRE/ZX 编译器、三路噪声与 ZNE 对比、真实业务 CSV/JSON 优化求解器，以及 **v9.0 量子破译与比特币 FTQC 实验室**（有限域椭圆曲线 **Shor ECDLP 精确量子态矢 + 二维逆 QFT 私钥恢复**、**Grover PoW 哈希前像振幅放大**、**4 架构 256-bit `secp256k1` 容错资源 vs 比特币 600s 内存池窗口估算**）。
+2. **[`qshield/`](qshield/README.md) — 量盾 QShield PQC Enterprise `v2.0.0`**（`:8788`，`7` 零依赖 C++20 密码引擎）：零 OpenSSL 自研 FIPS 202/203/204/205 + AES-256-GCM + X25519、CycloneDX 1.6 CBOM 密码资产扫描、防篡改哈希链 KMS、IETF 混合加密信封、3 级 PQC PKI，以及 **v2.0 比特币抗量子实验室**（从零实现 256-bit `secp256k1` / RFC 6979 ECDSA / BIP-340 Schnorr / SHA-256d / RIPEMD-160、全格式地址公钥暴露透视、UTXO 组合风险与 10 分钟内存池抢跑泊松仿真、**BIP-360 / `P2QRH` 双重抗量子混合迁移签名与 1-bit 篡改拦截**）。
 
 > [!IMPORTANT]
 > **防御性研究与伦理边界**：Shor ECDLP 态矢引擎仅在玩具级素域椭圆曲线（$3 \le m \le 5$ 控制寄存器比特）上执行精确经典仿真，在数学上不可能攻击任何真实 256-bit `secp256k1` 密钥；UTXO 审计器仅使用合成样例分类脚本暴露面，不连接比特币网络或广播交易。详见 [`SECURITY.md`](SECURITY.md)。
@@ -46,17 +46,17 @@ flowchart LR
 
 > 全部截图均在无头浏览器（`1440×900`，深浅双主题）对真实运行的 FastAPI + C++20 DLL 服务实测截取，零控制台报错、零意外 HTTP 异常、零水平溢出。
 
-### 01 · QuantumVista Studio `v9.0.0`（`01-quantum-cloud-platform/`）
-![QuantumVista Studio v9.0 量子破译与比特币 FTQC 实验室](01-quantum-cloud-platform/docs/screenshots/qv_v9_dark_cryptanalysis.png)
-![QuantumVista Studio 算力总览与噪声模型](01-quantum-cloud-platform/docs/screenshots/qv_v8_dark_overview.png)
-![QuantumVista Studio 三路自定义噪声与 ZNE 对比](01-quantum-cloud-platform/docs/screenshots/qv_v8_dark_noise_zne.png)
-![QuantumVista Studio 真实业务 CSV 投资组合 QAOA 与有效前沿](01-quantum-cloud-platform/docs/screenshots/qv_v8_dark_business_portfolio.png)
+### 01 · QuantumVista Studio `v9.0.0`（`quantumvista/`）
+![QuantumVista Studio v9.0 量子破译与比特币 FTQC 实验室](quantumvista/docs/screenshots/qv_v9_dark_cryptanalysis.png)
+![QuantumVista Studio 算力总览与噪声模型](quantumvista/docs/screenshots/qv_v8_dark_overview.png)
+![QuantumVista Studio 三路自定义噪声与 ZNE 对比](quantumvista/docs/screenshots/qv_v8_dark_noise_zne.png)
+![QuantumVista Studio 真实业务 CSV 投资组合 QAOA 与有效前沿](quantumvista/docs/screenshots/qv_v8_dark_business_portfolio.png)
 
-### 02 · 量盾 QShield PQC Enterprise `v2.0.0`（`02-pqc-security-platform/`）
-![量盾 QShield v2.0 比特币抗量子实验室与 BIP-360 P2QRH 混合迁移](02-pqc-security-platform/docs/screenshots/qshield_v2_dark_bitcoin_lab.png)
-![量盾 QShield 安全态势总览与 Mosca HNDL 时间线](02-pqc-security-platform/docs/screenshots/qshield_v1_dark_overview.png)
-![量盾 QShield CBOM 密码资产审计与迁移补丁 Diff](02-pqc-security-platform/docs/screenshots/qshield_v1_dark_cbom_diff.png)
-![量盾 QShield 3 级抗量子 PKI 信任链](02-pqc-security-platform/docs/screenshots/qshield_v1_dark_pki_chain.png)
+### 02 · 量盾 QShield PQC Enterprise `v2.0.0`（`qshield/`）
+![量盾 QShield v2.0 比特币抗量子实验室与 BIP-360 P2QRH 混合迁移](qshield/docs/screenshots/qshield_v2_dark_bitcoin_lab.png)
+![量盾 QShield 安全态势总览与 Mosca HNDL 时间线](qshield/docs/screenshots/qshield_v1_dark_overview.png)
+![量盾 QShield CBOM 密码资产审计与迁移补丁 Diff](qshield/docs/screenshots/qshield_v1_dark_cbom_diff.png)
+![量盾 QShield 3 级抗量子 PKI 信任链](qshield/docs/screenshots/qshield_v1_dark_pki_chain.png)
 
 ---
 
@@ -64,8 +64,8 @@ flowchart LR
 
 | 仓库目录 | 旗舰产品 | 核心场景与产品定位 | 架构规模与实测认证指标 | 默认端口 |
 | :--- | :--- | :--- | :--- | :---: |
-| **[01-quantum-cloud-platform/](01-quantum-cloud-platform/README.md)** | **QuantumVista Studio `v9.0.0`** | **纯软件量子仿真 / 多层级编译器 / 6 架构 FTQC 纠错 / 真实业务 CSV 量子优化 / Shor ECDLP & Grover 比特币密码分析** | **`52,833` SLOC** · **26 个 C++20 AVX2/FMA/OpenMP 引擎（`9,370` C++ SLOC）** · **`56` 规范 REST/WS 路由**（总 `57`）· **47 纯计算求解器 + 3 CSV 业务求解器 + 3 量子密码分析引擎** · **`154` Pytest + `6` Node** · **`14/14` 示例** | `http://127.0.0.1:8765` |
-| **[02-pqc-security-platform/](02-pqc-security-platform/README.md)** | **量盾 QShield PQC Enterprise `v2.0.0`** | **企业级抗量子密码安全迁移（CBOM 扫描 / 防篡改 KMS / 混合加密网关 / 3 级 PQC PKI / 比特币 `secp256k1` 风险审计与 BIP-360 `P2QRH` 混合迁移）** | **`21,348` SLOC** · **7 个零依赖 C++20 AVX2+OpenMP 密码引擎（`6,040` C++ SLOC）** · **`100/100` NIST/RFC/BIP KAT 认证** · **`33` 生产 REST/WS 路由** · **`69` 项 Pytest** · **`5/5` 示例** | `http://127.0.0.1:8788` |
+| **[quantumvista/](quantumvista/README.md)** | **QuantumVista Studio `v9.0.0`** | **纯软件量子仿真 / 多层级编译器 / 6 架构 FTQC 纠错 / 真实业务 CSV 量子优化 / Shor ECDLP & Grover 比特币密码分析** | **`52,833` SLOC** · **26 个 C++20 AVX2/FMA/OpenMP 引擎（`9,370` C++ SLOC）** · **`56` 规范 REST/WS 路由**（总 `57`）· **47 纯计算求解器 + 3 CSV 业务求解器 + 3 量子密码分析引擎** · **`154` Pytest + `6` Node** · **`14/14` 示例** | `http://127.0.0.1:8765` |
+| **[qshield/](qshield/README.md)** | **量盾 QShield PQC Enterprise `v2.0.0`** | **企业级抗量子密码安全迁移（CBOM 扫描 / 防篡改 KMS / 混合加密网关 / 3 级 PQC PKI / 比特币 `secp256k1` 风险审计与 BIP-360 `P2QRH` 混合迁移）** | **`21,348` SLOC** · **7 个零依赖 C++20 AVX2+OpenMP 密码引擎（`6,040` C++ SLOC）** · **`100/100` NIST/RFC/BIP KAT 认证** · **`33` 生产 REST/WS 路由** · **`69` 项 Pytest** · **`5/5` 示例** | `http://127.0.0.1:8788` |
 
 ---
 
@@ -73,7 +73,7 @@ flowchart LR
 
 以下数据全部在 20 逻辑核 Intel x86-64 AVX2/FMA 工作站 **100% 直接实测**（`MSVC 2022 /O2 /arch:AVX2 /openmp /std:c++20 /utf-8`，**`33/33` 引擎严格通过 `/W4 /WX` 零告警编译**耗时 `74.88 s`，`197` 个 Python 文件 **`0` 项 AST 安全告警**，双仓总代码 **`74,181` SLOC**）。原始机器可读审计报告归档于：
 - [`docs/AUDIT_REPORT_33_ENGINES.json`](docs/AUDIT_REPORT_33_ENGINES.json)
-- [`01-quantum-cloud-platform/benchmarks/results_20core.json`](01-quantum-cloud-platform/benchmarks/results_20core.json)
+- [`quantumvista/benchmarks/results_20core.json`](quantumvista/benchmarks/results_20core.json)
 
 ### 旗舰 ① — QuantumVista Studio `v9.0.0`（`26` C++20 引擎 · 纯软件量子计算与密码分析）
 
@@ -113,8 +113,8 @@ flowchart LR
 - **[docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md)** — 完整 **33 引擎** 20 核基准、密码学 KAT 与严格 `/W4 /WX` 审计报告
 - **[docs/ARCHITECTURE_AND_ADR.md](docs/ARCHITECTURE_AND_ADR.md)** — **19 项纯软件双旗舰架构决策记录（ADR）**
 - **[docs/API_REFERENCE.md](docs/API_REFERENCE.md)** — 完整 **`89` 规范端点**（总 `90` 路由）REST & WebSocket 接口规范（`:8765` 与 `:8788`）
-- **[01-quantum-cloud-platform/docs/ARCHITECTURE.md](01-quantum-cloud-platform/docs/ARCHITECTURE.md)** — QuantumVista Studio `v9.0.0` 纯软件系统架构白皮书
-- **[02-pqc-security-platform/docs/ARCHITECTURE.md](02-pqc-security-platform/docs/ARCHITECTURE.md)** — 量盾 QShield PQC Enterprise `v2.0.0` 密码安全架构白皮书
+- **[quantumvista/docs/ARCHITECTURE.md](quantumvista/docs/ARCHITECTURE.md)** — QuantumVista Studio `v9.0.0` 纯软件系统架构白皮书
+- **[qshield/docs/ARCHITECTURE.md](qshield/docs/ARCHITECTURE.md)** — 量盾 QShield PQC Enterprise `v2.0.0` 密码安全架构白皮书
 - **[SECURITY.md](SECURITY.md)** · **[CONTRIBUTING.md](CONTRIBUTING.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[CITATION.cff](CITATION.cff)** · **[LICENSE](LICENSE)** — 开源安全披露策略、伦理声明、贡献规范、学术引用元数据与 MIT 许可证
 - **[docs/BOSS_ZHIPIN_QUANTUM_JOBS_2026.md](docs/BOSS_ZHIPIN_QUANTUM_JOBS_2026.md)** — 2026 国内量子计算行业技术方向与岗位调研分析
 
@@ -136,14 +136,14 @@ python launch_flagship.py --both --open
 
 ```bash
 # 1. QuantumVista Studio v9.0.0（端口 8765 · 26 C++20 引擎 · Shor ECDLP & Grover 实验室 · 14 示例）
-cd 01-quantum-cloud-platform
+cd quantumvista
 python cpp_core/build_native.py
 python -m quantumvista doctor          # 核验 26/26 C++20 符号、5 引擎仿真织物与 web_dist
 python examples/14_quantum_bitcoin_ecdlp_shor_and_grover_pow.py
 python -m quantumvista serve --port 8765
 
 # 2. 量盾 QShield PQC Enterprise v2.0.0（端口 8788 · 7 零依赖 C++20 密码引擎 · 比特币抗量子实验室 · 5 示例）
-cd 02-pqc-security-platform
+cd qshield
 python cpp_core/build_native.py
 python -m qshield doctor               # 核验 7/7 C++20 引擎、NIST/RFC/BIP KAT 与审计链
 python examples/05_bitcoin_quantum_audit_and_pqc_migration.py

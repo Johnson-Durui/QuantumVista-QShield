@@ -10,8 +10,8 @@ assignees: []
 
 ## Affected product
 
-- [ ] QuantumVista Studio `v9.0.x` (`01-quantum-cloud-platform/`, `:8765`)
-- [ ] QShield PQC Enterprise `v2.0.x` (`02-pqc-security-platform/`, `:8788`)
+- [ ] QuantumVista Studio `v9.0.x` (`quantumvista/`, `:8765`)
+- [ ] QShield PQC Enterprise `v2.0.x` (`qshield/`, `:8788`)
 - [ ] Portfolio tooling (`scripts/`, `docs/`, CI)
 
 **Component** (e.g. `cpp_core/shor_ecdlp_grover_engine.cpp`, `qshield/bitcoin/`, `POST /api/v1/bitcoin/hybrid-migrate`, `frontend/src/...`):
