@@ -1,21 +1,22 @@
-// QShield PQC Enterprise v1.0 — Engine 3: NIST FIPS 204 ML-DSA-44 / 65 / 87
-// Exact q=8380417, n=256, zeta=1753 AVX2+OpenMP 32-bit Montgomery NTT/INTT,
-// full FIPS 204 KeyGen / Sign (with rejection sampling) / Verify.
+// QShield native core, part 3: ML-DSA-44 / 65 / 87 (FIPS 204).
+// q = 8380417, n = 256. Montgomery NTT (optional AVX2 path), KeyGen, Sign with
+// rejection sampling, Verify; pure, pre-hash (HashML-DSA), internal and
+// external-mu interfaces.
+//
+// Written to avoid secret-dependent branches and hardware divisions in the
+// reductions and in Decompose/HighBits/LowBits (multiply-and-shift as in the
+// public-domain Dilithium reference code). The rejection loop itself reveals
+// how many attempts were needed, as in every implementation of FIPS 204.
 
 #include "qshield_export.h"
 
 #include <array>
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
 
 #if defined(__AVX2__)
 #include <immintrin.h>
-#endif
-
-#ifdef _OPENMP
-#include <omp.h>
 #endif
 
 namespace {
@@ -111,15 +112,17 @@ inline int32_t mont_mul(int32_t a, int32_t b) {
     return mont_reduce(static_cast<int64_t>(a) * static_cast<int64_t>(b));
 }
 
+// Division by the constant q compiles to a multiplication; the sign
+// correction is arithmetic, not a branch.
 inline int32_t mod_pos_q(int32_t a) {
     int32_t r = a % Q_DSA;
-    if (r < 0) r += Q_DSA;
+    r += (r >> 31) & Q_DSA;
     return r;
 }
 
 inline int32_t mod_centered_q(int32_t a) {
     int32_t r = mod_pos_q(a);
-    if (r > Q_DSA / 2) r -= Q_DSA;
+    r -= ((Q_DSA / 2 - r) >> 31) & Q_DSA;
     return r;
 }
 
@@ -251,23 +254,28 @@ void dsa_pointwise_mul_acc(const DsaPoly& a, const DsaPoly& b, DsaPoly& acc) {
 inline void power2round(int32_t r, int32_t& r1, int32_t& r0) {
     const int32_t rp = mod_pos_q(r);
     int32_t low = rp & ((1 << D_DROP) - 1);
-    if (low > (1 << (D_DROP - 1))) low -= (1 << D_DROP);
+    low -= (((1 << (D_DROP - 1)) - low) >> 31) & (1 << D_DROP);
     r0 = low;
     r1 = (rp - r0) >> D_DROP;
 }
 
+// FIPS 204 algorithm 36 (Decompose) for the two values of gamma2 used by the
+// standard, without division. Identical results to the textbook definition
+// for every input in [0, q) (checked exhaustively in tests/native).
 inline void decompose_q(int32_t r, int32_t gamma2, int32_t& r1, int32_t& r0) {
-    const int32_t rp = mod_pos_q(r);
-    const int32_t two_g2 = 2 * gamma2;
-    int32_t low = rp % two_g2;
-    if (low > gamma2) low -= two_g2;
-    if (rp - low == Q_DSA - 1) {
-        r1 = 0;
-        r0 = low - 1;
+    const int32_t a = mod_pos_q(r);
+    int32_t a1 = (a + 127) >> 7;
+    if (gamma2 == (Q_DSA - 1) / 32) {  // public parameter, not secret
+        a1 = (a1 * 1025 + (1 << 21)) >> 22;
+        a1 &= 15;
     } else {
-        r1 = (rp - low) / two_g2;
-        r0 = low;
+        a1 = (a1 * 11275 + (1 << 23)) >> 24;
+        a1 ^= ((43 - a1) >> 31) & a1;
     }
+    int32_t a0 = a - a1 * 2 * gamma2;
+    a0 -= (((Q_DSA - 1) / 2 - a0) >> 31) & Q_DSA;
+    r1 = a1;
+    r0 = a0;
 }
 
 inline int32_t high_bits(int32_t r, int32_t gamma2) {
@@ -506,7 +514,7 @@ void encode_sk(
     }
 }
 
-void decode_sk(
+bool decode_sk(
     const DsaParams& p,
     const uint8_t* sk,
     uint8_t rho[32],
@@ -527,10 +535,14 @@ void decode_sk(
     s2.resize(static_cast<size_t>(p.k));
     t0.resize(static_cast<size_t>(p.k));
 
+    // FIPS 204 does not require it, but a private key whose s1 or s2 lies
+    // outside [-eta, eta] cannot come from KeyGen; such keys are refused.
+    uint32_t out_of_range = 0;
     for (int32_t i = 0; i < p.l; ++i) {
         uint32_t vals[256];
         bit_unpack_u32(sk + off, eta_bits, vals);
         for (size_t c = 0; c < 256; ++c) {
+            out_of_range |= static_cast<uint32_t>((2 * p.eta - static_cast<int32_t>(vals[c])) >> 31);
             s1[static_cast<size_t>(i)][c] = p.eta - static_cast<int32_t>(vals[c]);
         }
         off += eta_stride;
@@ -539,6 +551,7 @@ void decode_sk(
         uint32_t vals[256];
         bit_unpack_u32(sk + off, eta_bits, vals);
         for (size_t c = 0; c < 256; ++c) {
+            out_of_range |= static_cast<uint32_t>((2 * p.eta - static_cast<int32_t>(vals[c])) >> 31);
             s2[static_cast<size_t>(i)][c] = p.eta - static_cast<int32_t>(vals[c]);
         }
         off += eta_stride;
@@ -551,6 +564,7 @@ void decode_sk(
         }
         off += 416U;
     }
+    return out_of_range == 0;
 }
 
 void encode_w1(const DsaParams& p, const std::vector<DsaPoly>& w1, std::vector<uint8_t>& out) {
@@ -645,15 +659,20 @@ bool decode_sig(
     return true;
 }
 
-void compute_mu(const uint8_t tr[64], const uint8_t* msg, size_t msg_len, uint8_t mu[64]) {
-    // Pure ML-DSA FIPS 204 domain separation: M' = 0x00 || 0x00 || msg (empty ctx)
-    const uint8_t dom[2] = {0x00U, 0x00U};
+// mu = SHAKE256(tr || M', 64) where M' = prefix || (use_msg ? msg : empty).
+void compute_mu(const uint8_t tr[64], const uint8_t* prefix, size_t prefix_len,
+                const uint8_t* msg, size_t msg_len, bool use_msg, uint8_t mu[64]) {
     qshield_internal::KeccakSponge sp;
     sp.init(136U, 0x1FU);
     sp.absorb(tr, 64);
-    sp.absorb(dom, 2);
-    if (msg && msg_len > 0U) sp.absorb(msg, msg_len);
+    if (prefix_len > 0U) sp.absorb(prefix, prefix_len);
+    if (use_msg && msg && msg_len > 0U) sp.absorb(msg, msg_len);
     sp.squeeze(mu, 64);
+}
+
+template <typename T>
+void wipe_vec(std::vector<T>& v) {
+    for (auto& poly : v) qshield_internal::ct_secure_zero(poly.data(), sizeof(poly[0]) * poly.size());
 }
 
 int32_t poly_vec_inf_norm(const std::vector<DsaPoly>& v) {
@@ -752,28 +771,23 @@ QS_API int32_t qs_mldsa_keygen(
     qshield_internal::shake256(pk, static_cast<size_t>(p.pk_bytes), tr, 64);
     encode_sk(p, rho, key_k, tr, s1, s2, t0, sk);
 
+    wipe_vec(s1); wipe_vec(s1_hat); wipe_vec(s2); wipe_vec(t0);
     qshield_internal::ct_secure_zero(xi, sizeof(xi));
     qshield_internal::ct_secure_zero(expanded, sizeof(expanded));
     return QS_OK;
 }
 
-QS_API int32_t qs_mldsa_sign(
-    int32_t variant,
-    const uint8_t* sk, int32_t sk_len,
-    const uint8_t* msg, size_t msg_len,
-    const uint8_t* rnd32_opt,
-    uint8_t* sig, int32_t sig_cap,
-    int32_t* out_sig_len
-) {
-    DsaParams p{};
-    if (!get_dsa_params(variant, p) || !sk || !sig) return QS_ERR_INVALID_ARG;
-    if (msg_len > 0U && !msg) return QS_ERR_INVALID_ARG;
-    if (sk_len != p.sk_bytes) return QS_ERR_INVALID_ARG;
-    if (sig_cap < p.sig_bytes) return QS_ERR_BUFFER_TOO_SMALL;
+namespace {
 
+// ML-DSA.Sign_internal (FIPS 204 algorithm 7) from mu.
+int32_t sign_with_mu(const DsaParams& p, const uint8_t* sk, const uint8_t mu[64], const uint8_t rnd[32], uint8_t* sig) {
     uint8_t rho[32], key_k[32], tr[64];
     std::vector<DsaPoly> s1, s2, t0;
-    decode_sk(p, sk, rho, key_k, tr, s1, s2, t0);
+    if (!decode_sk(p, sk, rho, key_k, tr, s1, s2, t0)) {
+        wipe_vec(s1); wipe_vec(s2); wipe_vec(t0);
+        qshield_internal::ct_secure_zero(key_k, sizeof(key_k));
+        return QS_ERR_INVALID_KEY;
+    }
 
     std::vector<DsaPoly> a_hat(static_cast<size_t>(p.k * p.l));
     for (int32_t i = 0; i < p.k; ++i) {
@@ -782,22 +796,10 @@ QS_API int32_t qs_mldsa_sign(
                            a_hat[static_cast<size_t>(i * p.l + j)]);
         }
     }
-
     for (int32_t i = 0; i < p.l; ++i) dsa_ntt(s1[static_cast<size_t>(i)]);
     for (int32_t i = 0; i < p.k; ++i) {
         dsa_ntt(s2[static_cast<size_t>(i)]);
         dsa_ntt(t0[static_cast<size_t>(i)]);
-    }
-
-    uint8_t mu[64];
-    compute_mu(tr, msg, msg_len, mu);
-
-    uint8_t rnd[32];
-    if (rnd32_opt) {
-        std::memcpy(rnd, rnd32_opt, 32);
-    } else {
-        const int32_t rc = qshield_internal::fill_random_bytes(rnd, 32);
-        if (rc != QS_OK) return rc;
     }
 
     uint8_t rpp_in[128];
@@ -813,6 +815,7 @@ QS_API int32_t qs_mldsa_sign(
     std::vector<std::array<uint8_t, 256>> h(static_cast<size_t>(p.k));
     std::vector<uint8_t> w1_bytes;
     uint8_t ctilde[64];
+    int32_t rc = QS_ERR_CRYPTO;
 
     for (int attempt = 0; attempt < 1024; ++attempt) {
         dsa_expand_mask(rho_pp, kappa, p.l, p.gamma1, y);
@@ -853,6 +856,7 @@ QS_API int32_t qs_mldsa_sign(
                 z[static_cast<size_t>(j)][c] = zval;
                 if (std::abs(zval) >= p.gamma1 - p.beta) reject = true;
             }
+            qshield_internal::ct_secure_zero(cs1.data(), sizeof(cs1));
         }
         if (reject) continue;
 
@@ -884,33 +888,20 @@ QS_API int32_t qs_mldsa_sign(
         if (reject || hint_weight > p.omega) continue;
 
         encode_sig(p, ctilde, z, h, sig);
-        if (out_sig_len) *out_sig_len = p.sig_bytes;
-
-        qshield_internal::ct_secure_zero(key_k, sizeof(key_k));
-        qshield_internal::ct_secure_zero(rnd, sizeof(rnd));
-        qshield_internal::ct_secure_zero(rpp_in, sizeof(rpp_in));
-        qshield_internal::ct_secure_zero(rho_pp, sizeof(rho_pp));
-        return QS_OK;
+        rc = QS_OK;
+        break;
     }
 
+    wipe_vec(s1); wipe_vec(s2); wipe_vec(t0); wipe_vec(y); wipe_vec(y_hat);
+    wipe_vec(w); wipe_vec(cs2); wipe_vec(ct0);
     qshield_internal::ct_secure_zero(key_k, sizeof(key_k));
-    qshield_internal::ct_secure_zero(rnd, sizeof(rnd));
+    qshield_internal::ct_secure_zero(rpp_in, sizeof(rpp_in));
     qshield_internal::ct_secure_zero(rho_pp, sizeof(rho_pp));
-    return QS_ERR_CRYPTO;
+    return rc;
 }
 
-QS_API int32_t qs_mldsa_verify(
-    int32_t variant,
-    const uint8_t* pk, int32_t pk_len,
-    const uint8_t* msg, size_t msg_len,
-    const uint8_t* sig, int32_t sig_len
-) {
-    DsaParams p{};
-    if (!get_dsa_params(variant, p) || !pk || !sig) return QS_ERR_INVALID_ARG;
-    if (msg_len > 0U && !msg) return QS_ERR_INVALID_ARG;
-    if (pk_len != p.pk_bytes) return QS_ERR_INVALID_ARG;
-    if (sig_len != p.sig_bytes) return 0; // wrong sig length -> invalid signature
-
+// ML-DSA.Verify_internal (FIPS 204 algorithm 8) from mu.
+int32_t verify_with_mu(const DsaParams& p, const uint8_t* pk, const uint8_t mu[64], const uint8_t* sig) {
     uint8_t rho[32];
     std::vector<DsaPoly> t1;
     decode_pk(p, pk, rho, t1);
@@ -918,18 +909,8 @@ QS_API int32_t qs_mldsa_verify(
     uint8_t ctilde[64];
     std::vector<DsaPoly> z;
     std::vector<std::array<uint8_t, 256>> h;
-    if (!decode_sig(p, sig, ctilde, z, h)) {
-        return 0;
-    }
-
-    if (poly_vec_inf_norm(z) >= p.gamma1 - p.beta) {
-        return 0;
-    }
-
-    uint8_t tr[64];
-    qshield_internal::shake256(pk, static_cast<size_t>(p.pk_bytes), tr, 64);
-    uint8_t mu[64];
-    compute_mu(tr, msg, msg_len, mu);
+    if (!decode_sig(p, sig, ctilde, z, h)) return 0;
+    if (poly_vec_inf_norm(z) >= p.gamma1 - p.beta) return 0;
 
     DsaPoly c_poly{};
     dsa_sample_in_ball(ctilde, p.ctilde_bytes, p.tau, c_poly);
@@ -942,7 +923,6 @@ QS_API int32_t qs_mldsa_verify(
                            a_hat[static_cast<size_t>(i * p.l + j)]);
         }
     }
-
     for (int32_t j = 0; j < p.l; ++j) dsa_ntt(z[static_cast<size_t>(j)]);
 
     std::vector<DsaPoly> w1_prime(static_cast<size_t>(p.k));
@@ -956,16 +936,13 @@ QS_API int32_t qs_mldsa_verify(
             t1_shifted[c] = mod_pos_q(t1[static_cast<size_t>(i)][c] << D_DROP);
         }
         dsa_ntt(t1_shifted);
-
         DsaPoly ct1{};
         dsa_pointwise_mul_acc(c_poly, t1_shifted, ct1);
-
         DsaPoly w_approx{};
         for (size_t c = 0; c < 256; ++c) {
             w_approx[c] = mod_pos_q(az[c] - ct1[c]);
         }
         dsa_inv_ntt(w_approx);
-
         for (size_t c = 0; c < 256; ++c) {
             w1_prime[static_cast<size_t>(i)][c] = use_hint(h[static_cast<size_t>(i)][c], w_approx[c], p.gamma2);
         }
@@ -979,120 +956,97 @@ QS_API int32_t qs_mldsa_verify(
     sp.absorb(mu, 64);
     sp.absorb(w1_bytes.data(), w1_bytes.size());
     sp.squeeze(ctilde_prime, static_cast<size_t>(p.ctilde_bytes));
-
     return qshield_internal::ct_memcmp_eq(ctilde, ctilde_prime, static_cast<size_t>(p.ctilde_bytes)) ? 1 : 0;
 }
 
-QS_API int32_t qs_mldsa_batch_bench(
+// Computes mu for every interface. tr is H(pk, 64), taken from the key.
+int32_t derive_mu(const uint8_t tr[64], int32_t mode, int32_t ph, const uint8_t* ctx, size_t ctx_len,
+                  const uint8_t* msg, size_t msg_len, uint8_t mu[64]) {
+    if (mode == QS_SIG_EXTERNAL_MU) {
+        if (ph != 0 || ctx_len != 0 || !msg || msg_len != 64U) return QS_ERR_INVALID_ARG;
+        std::memcpy(mu, msg, 64);
+        return QS_OK;
+    }
+    uint8_t prefix[512];
+    size_t prefix_len = 0;
+    bool use_msg = true;
+    const int32_t rc = qshield_internal::build_message_prefix(mode, ph, ctx, ctx_len, msg, msg_len, prefix, &prefix_len, &use_msg);
+    if (rc != QS_OK) return rc;
+    compute_mu(tr, prefix, prefix_len, msg, msg_len, use_msg, mu);
+    return QS_OK;
+}
+
+}  // namespace
+
+QS_API int32_t qs_mldsa_sign_ex(
     int32_t variant,
-    int32_t iterations,
-    int32_t num_threads,
-    double* out_keygen_ops_s,
-    double* out_sign_ops_s,
-    double* out_verify_ops_s,
-    double* out_avg_sign_us,
-    double* out_avg_verify_us,
-    int32_t* out_valid_passed,
-    int32_t* out_tamper_rejected
+    const uint8_t* sk, int32_t sk_len,
+    int32_t mode, int32_t ph,
+    const uint8_t* ctx, size_t ctx_len,
+    const uint8_t* msg, size_t msg_len,
+    const uint8_t* rnd32_opt,
+    uint8_t* sig, int32_t sig_cap,
+    int32_t* out_sig_len
 ) {
     DsaParams p{};
-    if (!get_dsa_params(variant, p) || iterations <= 0) return QS_ERR_INVALID_ARG;
-    const int32_t iters = iterations > 2000 ? 2000 : iterations;
+    if (!get_dsa_params(variant, p) || !sk || !sig) return QS_ERR_INVALID_ARG;
+    if ((msg_len > 0U && !msg) || sk_len != p.sk_bytes) return QS_ERR_INVALID_ARG;
+    if (sig_cap < p.sig_bytes) return QS_ERR_BUFFER_TOO_SMALL;
 
-#ifdef _OPENMP
-    const int prev_threads = omp_get_max_threads();
-    const int eff_threads = (num_threads > 0) ? num_threads : prev_threads;
-    omp_set_num_threads(eff_threads);
-#else
-    (void)num_threads;
-#endif
+    uint8_t mu[64];
+    // tr is stored in the private key at offset 64 (FIPS 204 skEncode).
+    int32_t rc = derive_mu(sk + 64, mode, ph, ctx, ctx_len, msg, msg_len, mu);
+    if (rc != QS_OK) return rc;
 
-    std::vector<uint8_t> pks(static_cast<size_t>(iters) * static_cast<size_t>(p.pk_bytes));
-    std::vector<uint8_t> sks(static_cast<size_t>(iters) * static_cast<size_t>(p.sk_bytes));
-    std::vector<uint8_t> sigs(static_cast<size_t>(iters) * static_cast<size_t>(p.sig_bytes));
-    std::vector<int32_t> verify_res(static_cast<size_t>(iters), 0);
-
-    std::vector<uint8_t> seeds(static_cast<size_t>(iters) * 64U);
-    uint8_t master[16] = {0x4D, 0x4C, 0x44, 0x53, 0x41, 0x20, 0x51, 0x53};
-    qshield_internal::shake256(master, sizeof(master), seeds.data(), seeds.size());
-
-    const uint8_t sample_msg[] = "QShield PQC Enterprise FIPS-204 ML-DSA Benchmark Payload v1.0";
-    const size_t msg_len = sizeof(sample_msg) - 1U;
-
-    using Clock = std::chrono::steady_clock;
-
-    const auto t0 = Clock::now();
-    #pragma omp parallel for schedule(static) if(iters >= 2)
-    for (int32_t i = 0; i < iters; ++i) {
-        qs_mldsa_keygen(
-            variant,
-            seeds.data() + static_cast<size_t>(i) * 64U,
-            pks.data() + static_cast<size_t>(i) * static_cast<size_t>(p.pk_bytes), p.pk_bytes,
-            sks.data() + static_cast<size_t>(i) * static_cast<size_t>(p.sk_bytes), p.sk_bytes
-        );
+    uint8_t rnd[32];
+    if (rnd32_opt) {
+        std::memcpy(rnd, rnd32_opt, 32);
+    } else {
+        rc = qshield_internal::fill_random_bytes(rnd, 32);
+        if (rc != QS_OK) return rc;
     }
-    const auto t1 = Clock::now();
+    rc = sign_with_mu(p, sk, mu, rnd, sig);
+    qshield_internal::ct_secure_zero(rnd, sizeof(rnd));
+    if (rc == QS_OK && out_sig_len) *out_sig_len = p.sig_bytes;
+    return rc;
+}
 
-    #pragma omp parallel for schedule(static) if(iters >= 2)
-    for (int32_t i = 0; i < iters; ++i) {
-        int32_t slen = 0;
-        qs_mldsa_sign(
-            variant,
-            sks.data() + static_cast<size_t>(i) * static_cast<size_t>(p.sk_bytes), p.sk_bytes,
-            sample_msg, msg_len,
-            seeds.data() + static_cast<size_t>(i) * 64U + 32U,
-            sigs.data() + static_cast<size_t>(i) * static_cast<size_t>(p.sig_bytes), p.sig_bytes,
-            &slen
-        );
-    }
-    const auto t2 = Clock::now();
+QS_API int32_t qs_mldsa_verify_ex(
+    int32_t variant,
+    const uint8_t* pk, int32_t pk_len,
+    int32_t mode, int32_t ph,
+    const uint8_t* ctx, size_t ctx_len,
+    const uint8_t* msg, size_t msg_len,
+    const uint8_t* sig, int32_t sig_len
+) {
+    DsaParams p{};
+    if (!get_dsa_params(variant, p) || !pk || !sig) return QS_ERR_INVALID_ARG;
+    if ((msg_len > 0U && !msg) || pk_len != p.pk_bytes) return QS_ERR_INVALID_ARG;
+    uint8_t tr[64];
+    qshield_internal::shake256(pk, static_cast<size_t>(p.pk_bytes), tr, 64);
+    uint8_t mu[64];
+    const int32_t rc = derive_mu(tr, mode, ph, ctx, ctx_len, msg, msg_len, mu);
+    if (rc != QS_OK) return rc;
+    if (sig_len != p.sig_bytes) return 0;  // a signature of the wrong length is invalid, not an error
+    return verify_with_mu(p, pk, mu, sig);
+}
 
-    #pragma omp parallel for schedule(static) if(iters >= 2)
-    for (int32_t i = 0; i < iters; ++i) {
-        verify_res[static_cast<size_t>(i)] = qs_mldsa_verify(
-            variant,
-            pks.data() + static_cast<size_t>(i) * static_cast<size_t>(p.pk_bytes), p.pk_bytes,
-            sample_msg, msg_len,
-            sigs.data() + static_cast<size_t>(i) * static_cast<size_t>(p.sig_bytes), p.sig_bytes
-        );
-    }
-    const auto t3 = Clock::now();
+QS_API int32_t qs_mldsa_sign(
+    int32_t variant,
+    const uint8_t* sk, int32_t sk_len,
+    const uint8_t* msg, size_t msg_len,
+    const uint8_t* rnd32_opt,
+    uint8_t* sig, int32_t sig_cap,
+    int32_t* out_sig_len
+) {
+    return qs_mldsa_sign_ex(variant, sk, sk_len, QS_SIG_PURE, 0, nullptr, 0, msg, msg_len, rnd32_opt, sig, sig_cap, out_sig_len);
+}
 
-    int32_t valid_count = 0;
-    for (int32_t i = 0; i < iters; ++i) {
-        if (verify_res[static_cast<size_t>(i)] == 1) ++valid_count;
-    }
-
-    // Tamper test: flip 1 bit in message and 1 bit in signature
-    uint8_t bad_msg[sizeof(sample_msg)];
-    std::memcpy(bad_msg, sample_msg, sizeof(sample_msg));
-    bad_msg[0] ^= 0x01U;
-    const int32_t r_bad_msg = qs_mldsa_verify(variant, pks.data(), p.pk_bytes, bad_msg, msg_len, sigs.data(), p.sig_bytes);
-
-    std::vector<uint8_t> bad_sig(sigs.begin(), sigs.begin() + p.sig_bytes);
-    bad_sig[0] ^= 0x01U;
-    const int32_t r_bad_sig = qs_mldsa_verify(variant, pks.data(), p.pk_bytes, sample_msg, msg_len, bad_sig.data(), p.sig_bytes);
-
-    const int32_t tamper_rejected = (r_bad_msg == 0 && r_bad_sig == 0) ? 1 : 0;
-
-#ifdef _OPENMP
-    omp_set_num_threads(prev_threads);
-#endif
-
-    const double kg_s = std::chrono::duration<double>(t1 - t0).count();
-    const double sgn_s = std::chrono::duration<double>(t2 - t1).count();
-    const double ver_s = std::chrono::duration<double>(t3 - t2).count();
-    const double safe_kg = kg_s > 1e-9 ? kg_s : 1e-9;
-    const double safe_sgn = sgn_s > 1e-9 ? sgn_s : 1e-9;
-    const double safe_ver = ver_s > 1e-9 ? ver_s : 1e-9;
-
-    if (out_keygen_ops_s) *out_keygen_ops_s = static_cast<double>(iters) / safe_kg;
-    if (out_sign_ops_s) *out_sign_ops_s = static_cast<double>(iters) / safe_sgn;
-    if (out_verify_ops_s) *out_verify_ops_s = static_cast<double>(iters) / safe_ver;
-    if (out_avg_sign_us) *out_avg_sign_us = (sgn_s * 1e6) / static_cast<double>(iters);
-    if (out_avg_verify_us) *out_avg_verify_us = (ver_s * 1e6) / static_cast<double>(iters);
-    if (out_valid_passed) *out_valid_passed = (valid_count == iters) ? 1 : 0;
-    if (out_tamper_rejected) *out_tamper_rejected = tamper_rejected;
-
-    return QS_OK;
+QS_API int32_t qs_mldsa_verify(
+    int32_t variant,
+    const uint8_t* pk, int32_t pk_len,
+    const uint8_t* msg, size_t msg_len,
+    const uint8_t* sig, int32_t sig_len
+) {
+    return qs_mldsa_verify_ex(variant, pk, pk_len, QS_SIG_PURE, 0, nullptr, 0, msg, msg_len, sig, sig_len);
 }

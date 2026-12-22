@@ -1,20 +1,21 @@
-// QShield PQC Enterprise v1.0 — Engine 2: NIST FIPS 203 ML-KEM-512 / 768 / 1024
-// Exact q=3329, n=256, zeta=17 AVX2+OpenMP Montgomery NTT/INTT, K-PKE, and
-// Fujisaki-Okamoto transform with constant-time implicit rejection.
+// QShield native core, part 2: ML-KEM-512 / 768 / 1024 (FIPS 203).
+// q = 3329, n = 256. Montgomery NTT (optional AVX2 path), K-PKE and the
+// Fujisaki-Okamoto transform with implicit rejection.
+//
+// Written to avoid secret-dependent branches and divisions in these places:
+// byte encoding, compression, coefficient reduction, the ciphertext comparison
+// and the final key selection. Input checks of FIPS 203 sections 7.2 and 7.3
+// are enforced: encapsulation rejects keys with coefficients >= q, and
+// decapsulation rejects private keys whose stored hash H(ek) does not match.
 
 #include "qshield_export.h"
 
 #include <array>
-#include <chrono>
 #include <cstring>
 #include <vector>
 
 #if defined(__AVX2__)
 #include <immintrin.h>
-#endif
-
-#ifdef _OPENMP
-#include <omp.h>
 #endif
 
 namespace {
@@ -324,11 +325,14 @@ void sample_poly_cbd(const uint8_t sigma[32], uint8_t nonce, int32_t eta, Poly& 
     }
 }
 
+// round(x * 2^d / q) mod 2^d without a division instruction:
+// floor(n / q) == (n * 10321340) >> 35 for every n < 2^23 (checked exhaustively
+// in tests/native/compress_check.cpp), and n = (x << d) + q/2 < 2^23 for d <= 11.
 inline uint16_t compress_d(int16_t x, int32_t d) {
-    const uint64_t xu = static_cast<uint64_t>(canonical_mod_q(x));
-    const uint64_t num = (xu << static_cast<unsigned int>(d + 1)) + static_cast<uint64_t>(Q_KEM);
-    const uint64_t val = num / (2ULL * static_cast<uint64_t>(Q_KEM));
-    return static_cast<uint16_t>(val & ((1ULL << static_cast<unsigned int>(d)) - 1ULL));
+    const uint64_t xu = static_cast<uint64_t>(static_cast<uint16_t>(canonical_mod_q(x)));
+    const uint64_t n = (xu << static_cast<unsigned int>(d)) + static_cast<uint64_t>(Q_KEM / 2);
+    const uint64_t quotient = (n * 10321340ULL) >> 35;
+    return static_cast<uint16_t>(quotient & ((1ULL << static_cast<unsigned int>(d)) - 1ULL));
 }
 
 inline int16_t decompress_d(uint16_t y, int32_t d) {
@@ -342,11 +346,10 @@ void byte_encode(const uint16_t coeffs[256], int32_t d, uint8_t* out) {
     std::memset(out, 0, total_bytes);
     size_t bit_pos = 0;
     for (size_t i = 0; i < 256; ++i) {
-        uint16_t v = coeffs[i];
+        const uint16_t v = coeffs[i];
         for (int32_t b = 0; b < d; ++b) {
-            if ((v >> b) & 1U) {
-                out[bit_pos >> 3] = static_cast<uint8_t>(out[bit_pos >> 3] | (1U << (bit_pos & 7U)));
-            }
+            // No branch on the bit: the decrypted message passes through here.
+            out[bit_pos >> 3] = static_cast<uint8_t>(out[bit_pos >> 3] | (((v >> b) & 1U) << (bit_pos & 7U)));
             ++bit_pos;
         }
     }
@@ -378,9 +381,11 @@ bool decode_poly12_checked(const uint8_t in[384], Poly& p, bool check_modulus) {
     byte_decode(in, 12, tmp);
     for (size_t i = 0; i < 256; ++i) {
         if (check_modulus && tmp[i] >= static_cast<uint16_t>(Q_KEM)) {
-            return false;
+            return false;  // public data only (encapsulation key)
         }
-        p[i] = static_cast<int16_t>(tmp[i] % static_cast<uint16_t>(Q_KEM));
+        int32_t t = static_cast<int32_t>(tmp[i]) - Q_KEM;  // tmp < 4096: one conditional subtraction
+        t += (t >> 31) & Q_KEM;
+        p[i] = static_cast<int16_t>(t);
     }
     return true;
 }
@@ -429,6 +434,9 @@ void kpke_keygen(
         encode_poly12(s_hat[static_cast<size_t>(i)], dk_pke + static_cast<size_t>(i) * 384U);
     }
     std::memcpy(ek_pke + static_cast<size_t>(p.k) * 384U, rho, 32);
+    for (auto& poly : s_hat) qshield_internal::ct_secure_zero(poly.data(), sizeof(int16_t) * poly.size());
+    for (auto& poly : e_hat) qshield_internal::ct_secure_zero(poly.data(), sizeof(int16_t) * poly.size());
+    qshield_internal::ct_secure_zero(g_in, sizeof(g_in));
     qshield_internal::ct_secure_zero(g_out, sizeof(g_out));
 }
 
@@ -503,6 +511,10 @@ bool kpke_encrypt(
         v_comp[c] = compress_d(v[c], p.dv);
     }
     byte_encode(v_comp, p.dv, ct_out + static_cast<size_t>(p.k) * c1_stride);
+    for (auto& poly : y_hat) qshield_internal::ct_secure_zero(poly.data(), sizeof(int16_t) * poly.size());
+    for (auto& poly : e1) qshield_internal::ct_secure_zero(poly.data(), sizeof(int16_t) * poly.size());
+    qshield_internal::ct_secure_zero(e2.data(), sizeof(int16_t) * e2.size());
+    qshield_internal::ct_secure_zero(m_bits, sizeof(m_bits));
     return true;
 }
 
@@ -541,6 +553,29 @@ void kpke_decrypt(const KemParams& p, const uint8_t* dk_pke, const uint8_t* ct, 
         m_bits[c] = compress_d(w[c], 1);
     }
     byte_encode(m_bits, 1, m_out);
+    for (auto& poly : s_hat) qshield_internal::ct_secure_zero(poly.data(), sizeof(int16_t) * poly.size());
+    qshield_internal::ct_secure_zero(w.data(), sizeof(int16_t) * w.size());
+    qshield_internal::ct_secure_zero(m_bits, sizeof(m_bits));
+}
+
+// FIPS 203 section 7.2: ek has length 384k + 32 and every coefficient is < q.
+bool ek_is_valid(const KemParams& p, const uint8_t* ek, int32_t ek_len) {
+    if (!ek || ek_len != p.pk_bytes) return false;
+    Poly tmp{};
+    for (int32_t i = 0; i < p.k; ++i) {
+        if (!decode_poly12_checked(ek + static_cast<size_t>(i) * 384U, tmp, true)) return false;
+    }
+    return true;
+}
+
+// FIPS 203 section 7.3: dk has length 768k + 96 and H(ek) stored inside it is correct.
+bool dk_is_valid(const KemParams& p, const uint8_t* dk, int32_t dk_len) {
+    if (!dk || dk_len != p.sk_bytes) return false;
+    const size_t dk_pke_len = static_cast<size_t>(384 * p.k);
+    const size_t ek_len = static_cast<size_t>(p.pk_bytes);
+    uint8_t h[32];
+    qshield_internal::sha3_256(dk + dk_pke_len, ek_len, h);
+    return qshield_internal::ct_memcmp_eq(h, dk + dk_pke_len + ek_len, 32U);
 }
 
 } // namespace
@@ -624,7 +659,7 @@ QS_API int32_t qs_mlkem_encaps(
     if (!ok) {
         qshield_internal::ct_secure_zero(m, sizeof(m));
         qshield_internal::ct_secure_zero(kr, sizeof(kr));
-        return QS_ERR_CRYPTO;
+        return QS_ERR_INVALID_KEY;
     }
     std::memcpy(ss32, kr, 32);
 
@@ -643,6 +678,11 @@ QS_API int32_t qs_mlkem_decaps(
     KemParams p{};
     if (!get_kem_params(variant, p) || !sk || !ct || !ss32) return QS_ERR_INVALID_ARG;
     if (sk_len != p.sk_bytes || ct_len != p.ct_bytes) return QS_ERR_INVALID_ARG;
+
+    if (!dk_is_valid(p, sk, sk_len)) {
+        qshield_internal::ct_secure_zero(ss32, 32);
+        return QS_ERR_INVALID_KEY;
+    }
 
     const size_t dk_pke_len = static_cast<size_t>(384 * p.k);
     const size_t ek_len = static_cast<size_t>(p.pk_bytes);
@@ -672,7 +712,7 @@ QS_API int32_t qs_mlkem_decaps(
     kpke_encrypt(p, ek_pke, m_prime, kr_prime + 32, ct_prime.data(), false);
 
     const bool ct_match = qshield_internal::ct_memcmp_eq(ct, ct_prime.data(), static_cast<size_t>(ct_len));
-    const uint8_t mask = ct_match ? 0xFFU : 0x00U;
+    const uint8_t mask = static_cast<uint8_t>(0U - static_cast<unsigned int>(ct_match));
     for (int i = 0; i < 32; ++i) {
         ss32[i] = static_cast<uint8_t>((kr_prime[i] & mask) | (k_bar[i] & static_cast<uint8_t>(~mask)));
     }
@@ -681,134 +721,18 @@ QS_API int32_t qs_mlkem_decaps(
     qshield_internal::ct_secure_zero(g_in, sizeof(g_in));
     qshield_internal::ct_secure_zero(kr_prime, sizeof(kr_prime));
     qshield_internal::ct_secure_zero(k_bar, sizeof(k_bar));
+    qshield_internal::ct_secure_zero(j_in.data(), j_in.size());
     return QS_OK;
 }
 
-QS_API int32_t qs_mlkem_batch_bench(
-    int32_t variant,
-    int32_t iterations,
-    int32_t num_threads,
-    double* out_keygen_ops_s,
-    double* out_encaps_ops_s,
-    double* out_decaps_ops_s,
-    double* out_ntt_polys_s,
-    double* out_avg_latency_us,
-    int32_t* out_roundtrip_errors,
-    int32_t* out_tamper_rejected
-) {
+QS_API int32_t qs_mlkem_check_ek(int32_t variant, const uint8_t* pk, int32_t pk_len) {
     KemParams p{};
-    if (!get_kem_params(variant, p) || iterations <= 0) return QS_ERR_INVALID_ARG;
-    const int32_t iters = iterations > 10000 ? 10000 : iterations;
+    if (!get_kem_params(variant, p) || !pk) return QS_ERR_INVALID_ARG;
+    return ek_is_valid(p, pk, pk_len) ? 1 : 0;
+}
 
-#ifdef _OPENMP
-    const int prev_threads = omp_get_max_threads();
-    const int eff_threads = (num_threads > 0) ? num_threads : prev_threads;
-    omp_set_num_threads(eff_threads);
-#else
-    (void)num_threads;
-#endif
-
-    std::vector<uint8_t> pks(static_cast<size_t>(iters) * static_cast<size_t>(p.pk_bytes));
-    std::vector<uint8_t> sks(static_cast<size_t>(iters) * static_cast<size_t>(p.sk_bytes));
-    std::vector<uint8_t> cts(static_cast<size_t>(iters) * static_cast<size_t>(p.ct_bytes));
-    std::vector<uint8_t> ss_enc(static_cast<size_t>(iters) * 32U);
-    std::vector<uint8_t> ss_dec(static_cast<size_t>(iters) * 32U);
-
-    // Deterministic per-iteration seeds for reproducible high-speed parallel benchmark
-    std::vector<uint8_t> seeds(static_cast<size_t>(iters) * 96U);
-    uint8_t master_seed[32] = {0x51, 0x53, 0x48, 0x49, 0x45, 0x4C, 0x44, 0x01};
-    qshield_internal::shake256(master_seed, 32, seeds.data(), seeds.size());
-
-    using Clock = std::chrono::steady_clock;
-
-    const auto t0 = Clock::now();
-    #pragma omp parallel for schedule(static) if(iters >= 4)
-    for (int32_t i = 0; i < iters; ++i) {
-        qs_mlkem_keygen(
-            variant,
-            seeds.data() + static_cast<size_t>(i) * 96U,
-            pks.data() + static_cast<size_t>(i) * static_cast<size_t>(p.pk_bytes), p.pk_bytes,
-            sks.data() + static_cast<size_t>(i) * static_cast<size_t>(p.sk_bytes), p.sk_bytes
-        );
-    }
-    const auto t1 = Clock::now();
-
-    #pragma omp parallel for schedule(static) if(iters >= 4)
-    for (int32_t i = 0; i < iters; ++i) {
-        qs_mlkem_encaps(
-            variant,
-            pks.data() + static_cast<size_t>(i) * static_cast<size_t>(p.pk_bytes), p.pk_bytes,
-            seeds.data() + static_cast<size_t>(i) * 96U + 64U,
-            cts.data() + static_cast<size_t>(i) * static_cast<size_t>(p.ct_bytes), p.ct_bytes,
-            ss_enc.data() + static_cast<size_t>(i) * 32U
-        );
-    }
-    const auto t2 = Clock::now();
-
-    #pragma omp parallel for schedule(static) if(iters >= 4)
-    for (int32_t i = 0; i < iters; ++i) {
-        qs_mlkem_decaps(
-            variant,
-            sks.data() + static_cast<size_t>(i) * static_cast<size_t>(p.sk_bytes), p.sk_bytes,
-            cts.data() + static_cast<size_t>(i) * static_cast<size_t>(p.ct_bytes), p.ct_bytes,
-            ss_dec.data() + static_cast<size_t>(i) * 32U
-        );
-    }
-    const auto t3 = Clock::now();
-
-    int32_t errors = 0;
-    for (int32_t i = 0; i < iters; ++i) {
-        if (!qshield_internal::ct_memcmp_eq(
-                ss_enc.data() + static_cast<size_t>(i) * 32U,
-                ss_dec.data() + static_cast<size_t>(i) * 32U, 32U)) {
-            ++errors;
-        }
-    }
-
-    // Verify 1-bit ciphertext tamper implicit rejection
-    std::vector<uint8_t> tampered_ct(cts.begin(), cts.begin() + p.ct_bytes);
-    tampered_ct[0] ^= 0x01U;
-    uint8_t ss_tampered[32];
-    qs_mlkem_decaps(variant, sks.data(), p.sk_bytes, tampered_ct.data(), p.ct_bytes, ss_tampered);
-    const int32_t tamper_rejected = qshield_internal::ct_memcmp_eq(ss_enc.data(), ss_tampered, 32U) ? 0 : 1;
-
-    // Dedicated batch NTT throughput benchmark (1024 polynomials)
-    constexpr int32_t ntt_batch = 1024;
-    std::vector<Poly> polys(static_cast<size_t>(ntt_batch));
-    for (int32_t i = 0; i < ntt_batch; ++i) {
-        for (size_t c = 0; c < 256; ++c) {
-            polys[static_cast<size_t>(i)][c] = static_cast<int16_t>((i * 37 + static_cast<int32_t>(c) * 13) % Q_KEM);
-        }
-    }
-    const auto tn0 = Clock::now();
-    #pragma omp parallel for schedule(static)
-    for (int32_t i = 0; i < ntt_batch; ++i) {
-        poly_ntt(polys[static_cast<size_t>(i)]);
-        poly_inv_ntt(polys[static_cast<size_t>(i)]);
-    }
-    const auto tn1 = Clock::now();
-
-#ifdef _OPENMP
-    omp_set_num_threads(prev_threads);
-#endif
-
-    const double kg_s = std::chrono::duration<double>(t1 - t0).count();
-    const double enc_s = std::chrono::duration<double>(t2 - t1).count();
-    const double dec_s = std::chrono::duration<double>(t3 - t2).count();
-    const double ntt_s = std::chrono::duration<double>(tn1 - tn0).count();
-
-    const double safe_kg = kg_s > 1e-9 ? kg_s : 1e-9;
-    const double safe_enc = enc_s > 1e-9 ? enc_s : 1e-9;
-    const double safe_dec = dec_s > 1e-9 ? dec_s : 1e-9;
-    const double safe_ntt = ntt_s > 1e-9 ? ntt_s : 1e-9;
-
-    if (out_keygen_ops_s) *out_keygen_ops_s = static_cast<double>(iters) / safe_kg;
-    if (out_encaps_ops_s) *out_encaps_ops_s = static_cast<double>(iters) / safe_enc;
-    if (out_decaps_ops_s) *out_decaps_ops_s = static_cast<double>(iters) / safe_dec;
-    if (out_ntt_polys_s) *out_ntt_polys_s = (2.0 * static_cast<double>(ntt_batch)) / safe_ntt;
-    if (out_avg_latency_us) *out_avg_latency_us = ((kg_s + enc_s + dec_s) * 1e6) / static_cast<double>(iters);
-    if (out_roundtrip_errors) *out_roundtrip_errors = errors;
-    if (out_tamper_rejected) *out_tamper_rejected = tamper_rejected;
-
-    return QS_OK;
+QS_API int32_t qs_mlkem_check_dk(int32_t variant, const uint8_t* sk, int32_t sk_len) {
+    KemParams p{};
+    if (!get_kem_params(variant, p) || !sk) return QS_ERR_INVALID_ARG;
+    return dk_is_valid(p, sk, sk_len) ? 1 : 0;
 }

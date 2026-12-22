@@ -1,9 +1,12 @@
-// QShield PQC Enterprise v1.0 — Engine 5: IETF Hybrid X25519 + ML-KEM-768 + HKDF-SHA3-256 + AES-256-GCM
-// Production Envelope Encryption & TLS 1.3 Post-Quantum Hybrid Handshake Benchmark.
+// QShield native core, part 5: the QSENV1 envelope.
+// This is the project's own format, not an IETF or NIST standard (it is
+// neither X-Wing nor HPKE). A message is encrypted to a recipient's X25519 and
+// ML-KEM-768 keys: both shared secrets go through HKDF-SHA3-256 with a salt that
+// binds the ephemeral key, the recipient key and the ML-KEM ciphertext, and the
+// payload is sealed with AES-256-GCM. The header fields are authenticated as AAD.
 
 #include "qshield_export.h"
 
-#include <chrono>
 #include <cstring>
 #include <vector>
 
@@ -268,128 +271,4 @@ QS_API int32_t qs_hybrid_decrypt(
     qshield_internal::ct_secure_zero(ss_mlkem, sizeof(ss_mlkem));
     qshield_internal::ct_secure_zero(dek32, sizeof(dek32));
     return rc;
-}
-
-QS_API int32_t qs_hybrid_tls_handshake_bench(
-    int32_t mode,
-    int32_t iterations,
-    double* out_client_keygen_us,
-    double* out_server_encaps_us,
-    double* out_client_decaps_us,
-    double* out_kdf_aead_us,
-    double* out_total_us,
-    int32_t* out_client_hello_bytes,
-    int32_t* out_server_hello_bytes,
-    int32_t* out_handshake_ok
-) {
-    if (mode < 0 || mode > 2 || iterations <= 0) return QS_ERR_INVALID_ARG;
-    const int32_t iters = iterations > 2000 ? 2000 : iterations;
-
-    const int32_t kem_var = (mode == QS_TLS_MODE_X25519_MLKEM768) ? 768
-                          : (mode == QS_TLS_MODE_X25519_MLKEM1024 ? 1024 : 0);
-    int32_t kem_pk_len = 0, kem_sk_len = 0, kem_ct_len = 0;
-    if (kem_var > 0) {
-        qs_mlkem_sizes(kem_var, &kem_pk_len, &kem_sk_len, &kem_ct_len, nullptr);
-    }
-
-    std::vector<uint8_t> cli_kem_pk(static_cast<size_t>(kem_pk_len > 0 ? kem_pk_len : 1));
-    std::vector<uint8_t> cli_kem_sk(static_cast<size_t>(kem_sk_len > 0 ? kem_sk_len : 1));
-    std::vector<uint8_t> srv_kem_ct(static_cast<size_t>(kem_ct_len > 0 ? kem_ct_len : 1));
-
-    uint8_t cli_x_sk[32], cli_x_pk[32], srv_x_sk[32], srv_x_pk[32];
-    uint8_t srv_ss_x[32], cli_ss_x[32], srv_ss_kem[32] = {}, cli_ss_kem[32] = {};
-    uint8_t seed_stream[160];
-    const uint8_t bench_tag[] = "QShield-TLS13-Hybrid-Bench";
-
-    const uint8_t record_pt[64] = {0x16, 0x03, 0x03, 0x00, 0x3C, 0x14, 0x00, 0x00};
-    uint8_t record_ct[64], record_dec[64], record_tag[16];
-    const uint8_t record_aad[5] = {0x17, 0x03, 0x03, 0x00, 0x50};
-    const uint8_t record_iv[12] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C};
-
-    double sum_kg_us = 0.0;
-    double sum_enc_us = 0.0;
-    double sum_dec_us = 0.0;
-    double sum_kdf_us = 0.0;
-    int32_t ok_count = 0;
-
-    using Clock = std::chrono::steady_clock;
-
-    for (int32_t i = 0; i < iters; ++i) {
-        uint8_t round_seed[32];
-        std::memcpy(round_seed, bench_tag, sizeof(bench_tag) - 1U);
-        round_seed[28] = static_cast<uint8_t>(i & 0xFF);
-        round_seed[29] = static_cast<uint8_t>((i >> 8) & 0xFF);
-        round_seed[30] = static_cast<uint8_t>(mode);
-        round_seed[31] = 0xA5U;
-        qshield_internal::shake256(round_seed, 32, seed_stream, sizeof(seed_stream));
-
-        // 1. Client KeyShare generation (ClientHello)
-        const auto t0 = Clock::now();
-        qshield_internal::x25519_keygen(seed_stream, cli_x_sk, cli_x_pk);
-        if (kem_var > 0) {
-            qs_mlkem_keygen(kem_var, seed_stream + 32, cli_kem_pk.data(), kem_pk_len, cli_kem_sk.data(), kem_sk_len);
-        }
-        const auto t1 = Clock::now();
-
-        // 2. Server KeyShare + Encaps (ServerHello)
-        qshield_internal::x25519_keygen(seed_stream + 96, srv_x_sk, srv_x_pk);
-        qshield_internal::x25519_shared_secret(srv_x_sk, cli_x_pk, srv_ss_x);
-        if (kem_var > 0) {
-            qs_mlkem_encaps(kem_var, cli_kem_pk.data(), kem_pk_len, seed_stream + 128,
-                            srv_kem_ct.data(), kem_ct_len, srv_ss_kem);
-        }
-        const auto t2 = Clock::now();
-
-        // 3. Client Decaps + ECDH
-        qshield_internal::x25519_shared_secret(cli_x_sk, srv_x_pk, cli_ss_x);
-        if (kem_var > 0) {
-            qs_mlkem_decaps(kem_var, cli_kem_sk.data(), kem_sk_len,
-                            srv_kem_ct.data(), kem_ct_len, cli_ss_kem);
-        }
-        const auto t3 = Clock::now();
-
-        // 4. HKDF-SHA3-256 traffic key schedule + AES-256-GCM Finished record round-trip
-        uint8_t srv_key[32], cli_key[32];
-        const size_t ikm_len = (kem_var > 0) ? 64U : 32U;
-        uint8_t srv_ikm[64], cli_ikm[64];
-        std::memcpy(srv_ikm, srv_ss_x, 32);
-        std::memcpy(cli_ikm, cli_ss_x, 32);
-        if (kem_var > 0) {
-            std::memcpy(srv_ikm + 32, srv_ss_kem, 32);
-            std::memcpy(cli_ikm + 32, cli_ss_kem, 32);
-        }
-        const uint8_t tls_info[] = "tls13 derived hs traffic";
-        qshield_internal::hkdf_sha3_256(nullptr, 0, srv_ikm, ikm_len, tls_info, sizeof(tls_info) - 1U, srv_key, 32);
-        qshield_internal::hkdf_sha3_256(nullptr, 0, cli_ikm, ikm_len, tls_info, sizeof(tls_info) - 1U, cli_key, 32);
-
-        qshield_internal::aes256_gcm_encrypt(srv_key, record_iv, 12, record_aad, 5, record_pt, 64, record_ct, record_tag);
-        const int32_t dec_rc = qshield_internal::aes256_gcm_decrypt(cli_key, record_iv, 12, record_aad, 5, record_ct, 64, record_tag, record_dec);
-        const auto t4 = Clock::now();
-
-        if (dec_rc == QS_OK && qshield_internal::ct_memcmp_eq(record_pt, record_dec, 64)) {
-            ++ok_count;
-        }
-
-        sum_kg_us  += std::chrono::duration<double, std::micro>(t1 - t0).count();
-        sum_enc_us += std::chrono::duration<double, std::micro>(t2 - t1).count();
-        sum_dec_us += std::chrono::duration<double, std::micro>(t3 - t2).count();
-        sum_kdf_us += std::chrono::duration<double, std::micro>(t4 - t3).count();
-    }
-
-    const double inv = 1.0 / static_cast<double>(iters);
-    const double kg_us = sum_kg_us * inv;
-    const double enc_us = sum_enc_us * inv;
-    const double dec_us = sum_dec_us * inv;
-    const double kdf_us = sum_kdf_us * inv;
-
-    if (out_client_keygen_us) *out_client_keygen_us = kg_us;
-    if (out_server_encaps_us) *out_server_encaps_us = enc_us;
-    if (out_client_decaps_us) *out_client_decaps_us = dec_us;
-    if (out_kdf_aead_us) *out_kdf_aead_us = kdf_us;
-    if (out_total_us) *out_total_us = kg_us + enc_us + dec_us + kdf_us;
-    if (out_client_hello_bytes) *out_client_hello_bytes = 32 + kem_pk_len;
-    if (out_server_hello_bytes) *out_server_hello_bytes = 32 + kem_ct_len;
-    if (out_handshake_ok) *out_handshake_ok = (ok_count == iters) ? 1 : 0;
-
-    return QS_OK;
 }

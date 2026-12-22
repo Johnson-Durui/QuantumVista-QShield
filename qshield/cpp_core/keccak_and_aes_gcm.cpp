@@ -1,27 +1,40 @@
-// QShield PQC Enterprise v2.0 — Engine 1: Foundational Cryptographic Primitives
-// - NIST FIPS 202: Keccak-f[1600] (SHA3-256, SHA3-512, SHAKE128, SHAKE256)
-// - NIST FIPS 197 + SP 800-38D: AES-256-GCM (constant-time GHASH & tag verify)
-// - RFC 7748: X25519 Curve25519 constant-time Montgomery ladder
-// - RFC 5869: HKDF-SHA3-256 (with HMAC-SHA3-256, block size 136 bytes)
+// QShield native core, part 1: foundational primitives.
+// - FIPS 202: Keccak-f[1600], SHA3-224/256/384/512, SHAKE128, SHAKE256
+// - FIPS 197 + SP 800-38D: AES-256-GCM. The AES rounds use table lookups and
+//   are NOT constant time; the tag comparison is.
+// - RFC 7748: X25519 with a Montgomery ladder (conditional swaps without branches)
+// - RFC 2104 / RFC 5869: HMAC-SHA3-256 and HKDF-SHA3-256
+// - Randomness from the operating system; failure is reported, never hidden.
 
 #include "qshield_export.h"
 
 #include <array>
 #include <cstdio>
 #include <cstring>
-#include <random>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
 #pragma comment(lib, "bcrypt.lib")
+#elif defined(__wasi__)
+#include <unistd.h>
+#elif defined(__APPLE__)
+#include <sys/random.h>
+#include <unistd.h>
+#elif defined(__linux__)
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #else
-#include <fstream>
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+#ifdef _OPENMP
+#include <omp.h>
 #endif
 
 namespace qshield_internal {
@@ -516,25 +529,55 @@ int32_t fill_random_bytes(uint8_t* out, size_t len) {
     while (offset < len) {
         const ULONG chunk = static_cast<ULONG>((len - offset > 0x10000000ULL) ? 0x10000000ULL : (len - offset));
         const NTSTATUS st = BCryptGenRandom(nullptr, out + offset, chunk, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-        if (st < 0) {
-            return QS_ERR_INTERNAL;
-        }
+        if (st < 0) return QS_ERR_RNG;
         offset += static_cast<size_t>(chunk);
     }
     return QS_OK;
-#else
-    std::ifstream urand("/dev/urandom", std::ios::binary);
-    if (urand) {
-        urand.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(len));
-        if (static_cast<size_t>(urand.gcount()) == len) {
-            return QS_OK;
-        }
-    }
-    std::random_device rd;
-    for (size_t i = 0; i < len; ++i) {
-        out[i] = static_cast<uint8_t>(rd() & 0xFFU);
+#elif defined(__wasi__) || defined(__APPLE__)
+    // getentropy() returns at most 256 bytes per call. In the browser the
+    // WebAssembly host answers it with crypto.getRandomValues().
+    while (len > 0U) {
+        const size_t n = len > 256U ? 256U : len;
+        if (getentropy(out, n) != 0) return QS_ERR_RNG;
+        out += n;
+        len -= n;
     }
     return QS_OK;
+#else
+#if defined(__linux__) && defined(SYS_getrandom)
+    {
+        size_t got = 0;
+        bool unsupported = false;
+        while (got < len) {
+            const long r = syscall(SYS_getrandom, out + got, len - got, 0);
+            if (r > 0) {
+                got += static_cast<size_t>(r);
+            } else if (r < 0 && errno == EINTR) {
+                continue;
+            } else {
+                unsupported = (r < 0 && errno == ENOSYS);
+                break;
+            }
+        }
+        if (got == len) return QS_OK;
+        if (!unsupported) return QS_ERR_RNG;
+    }
+#endif
+    const int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return QS_ERR_RNG;
+    size_t got = 0;
+    while (got < len) {
+        const ssize_t r = read(fd, out + got, len - got);
+        if (r > 0) {
+            got += static_cast<size_t>(r);
+        } else if (r < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    close(fd);
+    return got == len ? QS_OK : QS_ERR_RNG;
 #endif
 }
 
@@ -652,6 +695,20 @@ void sha3_256(const uint8_t* in, size_t in_len, uint8_t out32[32]) {
     sp.init(136U, 0x06U);
     sp.absorb(in, in_len);
     sp.squeeze(out32, 32U);
+}
+
+void sha3_224(const uint8_t* in, size_t in_len, uint8_t out28[28]) {
+    KeccakSponge sp;
+    sp.init(144U, 0x06U);
+    sp.absorb(in, in_len);
+    sp.squeeze(out28, 28U);
+}
+
+void sha3_384(const uint8_t* in, size_t in_len, uint8_t out48[48]) {
+    KeccakSponge sp;
+    sp.init(104U, 0x06U);
+    sp.absorb(in, in_len);
+    sp.squeeze(out48, 48U);
 }
 
 void sha3_512(const uint8_t* in, size_t in_len, uint8_t out64[64]) {
@@ -899,50 +956,48 @@ int32_t x25519_shared_secret(const uint8_t sk32[32], const uint8_t peer_pk32[32]
 
 QS_API int32_t qs_core_info(char* out_json, int32_t out_cap) {
     if (!out_json || out_cap <= 0) return QS_ERR_INVALID_ARG;
-
 #if defined(__AVX2__)
-    constexpr int avx2_enabled = 1;
+    constexpr const char* avx2 = "true";
 #else
-    constexpr int avx2_enabled = 0;
+    constexpr const char* avx2 = "false";
 #endif
-
-#if defined(__FMA__) || defined(__AVX2__)
-    constexpr int fma_enabled = 1;
-#else
-    constexpr int fma_enabled = 0;
-#endif
-
 #ifdef _OPENMP
-    constexpr int openmp_enabled = 1;
-    const int omp_threads = omp_get_max_threads();
+    constexpr const char* openmp = "true";
 #else
-    constexpr int openmp_enabled = 0;
-    const int omp_threads = 1;
+    constexpr const char* openmp = "false";
 #endif
-
+#if defined(__wasi__)
+    constexpr const char* platform = "wasm32-wasi";
+#elif defined(_WIN32)
+    constexpr const char* platform = "windows";
+#elif defined(__APPLE__)
+    constexpr const char* platform = "macos";
+#elif defined(__linux__)
+    constexpr const char* platform = "linux";
+#else
+    constexpr const char* platform = "other";
+#endif
+#if defined(__clang__)
+    constexpr const char* compiler = "clang " __clang_version__;
+#elif defined(__GNUC__)
+    constexpr const char* compiler = "gcc " __VERSION__;
+#elif defined(_MSC_VER)
+#define QS_STR2(x) #x
+#define QS_STR1(x) QS_STR2(x)
+    constexpr const char* compiler = "msvc " QS_STR1(_MSC_FULL_VER);
+#else
+    constexpr const char* compiler = "unknown";
+#endif
     const int written = std::snprintf(
-        out_json,
-        static_cast<size_t>(out_cap),
-        "{\"product\":\"QShield PQC Core\",\"version\":\"2.0.0\","
-        "\"standard\":\"C++20\",\"avx2\":%s,\"fma\":%s,\"openmp\":%s,\"omp_threads\":%d,"
-        "\"engine_count\":7,"
-        "\"engines\":["
-        "{\"id\":\"keccak_aes_x25519\",\"name\":\"Keccak FIPS-202 / AES-256-GCM / X25519 / HKDF\",\"status\":\"ready\"},"
-        "{\"id\":\"ml_kem_fips203\",\"name\":\"NIST FIPS 203 ML-KEM-512/768/1024 (AVX2+OpenMP NTT)\",\"status\":\"ready\"},"
-        "{\"id\":\"ml_dsa_fips204\",\"name\":\"NIST FIPS 204 ML-DSA-44/65/87 (AVX2+OpenMP NTT)\",\"status\":\"ready\"},"
-        "{\"id\":\"slh_dsa_fips205\",\"name\":\"NIST FIPS 205 SLH-DSA SHAKE-128f/128s/256f\",\"status\":\"ready\"},"
-        "{\"id\":\"hybrid_envelope\",\"name\":\"IETF Hybrid X25519+ML-KEM-768+AES-256-GCM Envelope & TLS 1.3\",\"status\":\"ready\"},"
-        "{\"id\":\"threat_cbom_accel\",\"name\":\"Shor/Grover Quantum Threat Estimator & AVX2/OpenMP CBOM Scanner\",\"status\":\"ready\"},"
-        "{\"id\":\"bitcoin_secp256k1_pqc\",\"name\":\"Bitcoin secp256k1 ECDSA/BIP-340 Schnorr + BIP-360 P2QRH Hybrid PQC\",\"status\":\"ready\"}"
-        "]}",
-        avx2_enabled ? "true" : "false",
-        fma_enabled ? "true" : "false",
-        openmp_enabled ? "true" : "false",
-        omp_threads
-    );
-    if (written < 0 || written >= out_cap) {
-        return QS_ERR_BUFFER_TOO_SMALL;
-    }
+        out_json, static_cast<size_t>(out_cap),
+        "{\"library\":\"qshield_pqc_core\",\"version\":\"3.0.0\",\"abi\":3,"
+        "\"platform\":\"%s\",\"compiler\":\"%s\",\"avx2\":%s,\"openmp\":%s,"
+        "\"algorithms\":[\"SHA3/SHAKE (FIPS 202)\",\"SHA-2 (FIPS 180-4)\",\"AES-256-GCM (SP 800-38D)\","
+        "\"X25519 (RFC 7748)\",\"HKDF-SHA3-256\",\"ML-KEM-512/768/1024 (FIPS 203)\","
+        "\"ML-DSA-44/65/87 (FIPS 204)\",\"SLH-DSA, 12 parameter sets (FIPS 205)\","
+        "\"secp256k1 ECDSA (RFC 6979) and Schnorr (BIP-340)\",\"P2MR script tree check (BIP-360 draft)\"]}",
+        platform, compiler, avx2, openmp);
+    if (written < 0 || written >= out_cap) return QS_ERR_BUFFER_TOO_SMALL;
     return static_cast<int32_t>(written);
 }
 
@@ -971,6 +1026,12 @@ QS_API int32_t qs_shake128(const uint8_t* in, size_t in_len, uint8_t* out, size_
 QS_API int32_t qs_shake256(const uint8_t* in, size_t in_len, uint8_t* out, size_t out_len) {
     if ((!in && in_len > 0U) || (!out && out_len > 0U)) return QS_ERR_INVALID_ARG;
     qshield_internal::shake256(in, in_len, out, out_len);
+    return QS_OK;
+}
+
+QS_API int32_t qs_hmac_sha3_256(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out32[32]) {
+    if ((!key && key_len > 0U) || (!msg && msg_len > 0U) || !out32) return QS_ERR_INVALID_ARG;
+    qshield_internal::hmac_sha3_256(key, key_len, msg, msg_len, out32);
     return QS_OK;
 }
 
