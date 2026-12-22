@@ -471,12 +471,14 @@ def select_core(cases: list[dict], per_group_bytes: int = 4_000) -> list[dict]:
     return out
 
 
-# How many cases of each operation the web page checks (quick ones only).
+# How many cases of each operation the web page checks. Only operations that take
+# milliseconds in WebAssembly: SLH-DSA key generation for the "f" sets only, no
+# Monte Carlo hash chains (those run in CI).
 PAGE_QUOTA = {
-    "x25519": 300, "ecdsa.verify_der": 220, "ecdsa.verify": 80, "hmac.check": 140, "hmac": 50, "aes_gcm": 100,
-    "bip340.sign": 30, "bip340.verify": 30, "hash": 260, "hash.mct": 10,
-    "mlkem.keygen": 120, "mlkem.encaps": 9, "mlkem.decaps": 9, "mlkem.ekcheck": 6,
-    "mldsa.keygen": 75, "mldsa.sign": 140, "mldsa.verify": 9, "slhdsa.keygen": 120, "slhdsa.verify": 3,
+    "x25519": 400, "ecdsa.verify_der": 400, "ecdsa.verify": 100, "hmac.check": 200, "hmac": 50, "aes_gcm": 105,
+    "bip340.sign": 30, "bip340.verify": 30, "hash": 300,
+    "mlkem.keygen": 150, "mlkem.encaps": 9, "mlkem.decaps": 9, "mlkem.ekcheck": 6,
+    "mldsa.keygen": 75, "mldsa.sign": 160, "mldsa.verify": 9, "slhdsa.keygen": 60, "slhdsa.verify": 3,
 }
 
 
@@ -491,10 +493,10 @@ def select_page(cases: list[dict], max_small_case: int = 900) -> list[dict]:
         large_ok = op in ("mlkem.encaps", "mlkem.decaps", "mlkem.ekcheck", "mldsa.verify", "slhdsa.verify")
         if size > (16_000 if large_ok else max_small_case):
             continue
-        if op == "slhdsa.verify" and not c["param"].endswith(("128f", "128s")):
+        if op.startswith("slhdsa") and not c["param"].endswith(("128f", "192f", "256f")):
             continue
-        if op == "hash.mct" and "SHA2-5" in c["param"]:
-            pass
+        if op == "slhdsa.verify" and not c["param"].endswith("128f"):
+            continue
         out.append(c)
         taken[op] += 1
     return out

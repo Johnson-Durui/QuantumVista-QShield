@@ -75,3 +75,6 @@ desktop.ini
 
 # Official test vectors, downloaded by scripts/fetch_vectors.py
 vectors-cache/
+
+# WebAssembly modules, built by scripts/build_wasm.py (and by the Pages workflow)
+site/wasm/
