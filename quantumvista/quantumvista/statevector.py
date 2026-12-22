@@ -56,6 +56,8 @@ def gate_matrix_2x2(name: str, params: Sequence[float] = ()) -> Tuple[Tuple[comp
         return ((1.0 + 0j, 0j), (0j, cmath.exp(-1j * math.pi / 4.0)))
     if op == "sx":
         return ((0.5 + 0.5j, 0.5 - 0.5j), (0.5 - 0.5j, 0.5 + 0.5j))
+    if op == "sxdg":
+        return ((0.5 - 0.5j, 0.5 + 0.5j), (0.5 + 0.5j, 0.5 - 0.5j))
     if op == "rx":
         theta = float(params[0])
         c = math.cos(theta / 2.0)
@@ -72,6 +74,8 @@ def gate_matrix_2x2(name: str, params: Sequence[float] = ()) -> Tuple[Tuple[comp
     if op == "p" or op == "u1":
         lam = float(params[0])
         return ((1.0 + 0j, 0j), (0j, cmath.exp(1j * lam)))
+    if op == "u2":
+        return gate_matrix_2x2("u3", (math.pi / 2.0, float(params[0]), float(params[1])))
     if op == "u3" or op == "u":
         theta, phi, lam = float(params[0]), float(params[1]), float(params[2])
         c = math.cos(theta / 2.0)
@@ -180,9 +184,22 @@ class QuantumCircuit:
         self.ops.append(GateOp("p", (q,), params=(float(lam),)))
         return self
 
+    def u1(self, lam: float, q: int) -> "QuantumCircuit":
+        return self.p(lam, q)
+
+    def u2(self, phi: float, lam: float, q: int) -> "QuantumCircuit":
+        self._validate_qubits(q)
+        self.ops.append(GateOp("u2", (q,), params=(float(phi), float(lam))))
+        return self
+
     def u3(self, theta: float, phi: float, lam: float, q: int) -> "QuantumCircuit":
         self._validate_qubits(q)
         self.ops.append(GateOp("u3", (q,), params=(float(theta), float(phi), float(lam))))
+        return self
+
+    def sxdg(self, q: int) -> "QuantumCircuit":
+        self._validate_qubits(q)
+        self.ops.append(GateOp("sxdg", (q,)))
         return self
 
     # ---- 多比特纠缠门 ----
@@ -209,9 +226,63 @@ class QuantumCircuit:
         self.ops.append(GateOp("p", (target,), controls=(control,), params=(float(lam),), label="cp"))
         return self
 
+    def cu1(self, lam: float, control: int, target: int) -> "QuantumCircuit":
+        return self.cp(lam, control, target)
+
+    def ch(self, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("h", (target,), controls=(control,), label="ch"))
+        return self
+
+    def crx(self, theta: float, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("rx", (target,), controls=(control,), params=(float(theta),), label="crx"))
+        return self
+
+    def cry(self, theta: float, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("ry", (target,), controls=(control,), params=(float(theta),), label="cry"))
+        return self
+
+    def crz(self, theta: float, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("rz", (target,), controls=(control,), params=(float(theta),), label="crz"))
+        return self
+
+    def cu3(self, theta: float, phi: float, lam: float, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("u3", (target,), controls=(control,),
+                               params=(float(theta), float(phi), float(lam)), label="cu3"))
+        return self
+
     def swap(self, q1: int, q2: int) -> "QuantumCircuit":
         self._validate_qubits(q1, q2)
         self.ops.append(GateOp("swap", (q1, q2), label="swap"))
+        return self
+
+    def cswap(self, control: int, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(control, q1, q2)
+        self.ops.append(GateOp("swap", (q1, q2), controls=(control,), label="cswap"))
+        return self
+
+    def iswap(self, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(q1, q2)
+        self.ops.append(GateOp("iswap", (q1, q2), label="iswap"))
+        return self
+
+    def rzz(self, theta: float, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(q1, q2)
+        self.ops.append(GateOp("rzz", (q1, q2), params=(float(theta),), label="rzz"))
+        return self
+
+    def rxx(self, theta: float, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(q1, q2)
+        self.ops.append(GateOp("rxx", (q1, q2), params=(float(theta),), label="rxx"))
+        return self
+
+    def ryy(self, theta: float, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(q1, q2)
+        self.ops.append(GateOp("ryy", (q1, q2), params=(float(theta),), label="ryy"))
         return self
 
     def ccx(self, c1: int, c2: int, target: int) -> "QuantumCircuit":
@@ -333,25 +404,50 @@ class StatevectorSimulator:
 
     @staticmethod
     def apply_op(state: List[complex], op: GateOp) -> None:
-        """原地更新量子态矢 (In-place bitwise amplitude update)."""
+        """Update the state in place (pure Python, one gate)."""
         dim = len(state)
         ctrl_mask = 0
         for c in op.controls:
             ctrl_mask |= 1 << c
 
-        if op.name == "swap":
+        if op.name in ("swap", "iswap"):
             q1, q2 = op.targets
             m1, m2 = 1 << q1, 1 << q2
             for i in range(dim):
                 if (i & ctrl_mask) != ctrl_mask:
                     continue
-                b1 = 1 if (i & m1) else 0
-                b2 = 1 if (i & m2) else 0
-                if b1 == 0 and b2 == 1:
+                if not (i & m1) and (i & m2):
                     j = (i | m1) & ~m2
-                    state[i], state[j] = state[j], state[i]
+                    if op.name == "swap":
+                        state[i], state[j] = state[j], state[i]
+                    else:
+                        state[i], state[j] = 1j * state[j], 1j * state[i]
             return
 
+        if op.name in ("rzz", "rxx", "ryy"):
+            if op.controls:
+                raise ValueError(f"controlled {op.name} is not supported")
+            q1, q2 = op.targets
+            m1, m2 = 1 << q1, 1 << q2
+            theta = float(op.params[0])
+            c, s = math.cos(theta / 2.0), math.sin(theta / 2.0)
+            if op.name == "rzz":
+                for i in range(dim):
+                    same = bool(i & m1) == bool(i & m2)
+                    state[i] *= cmath.exp(-0.5j * theta) if same else cmath.exp(0.5j * theta)
+                return
+            for i in range(dim):
+                if i & m1:
+                    continue
+                j = i ^ (m1 | m2)
+                sign = -1.0 if (op.name == "ryy" and not (i & m2)) else 1.0
+                a, b = state[i], state[j]
+                state[i] = c * a - 1j * s * sign * b
+                state[j] = c * b - 1j * s * sign * a
+            return
+
+        if len(op.targets) != 1:
+            raise ValueError(f"gate {op.name} with targets {op.targets} is not supported")
         target = op.targets[0]
         t_mask = 1 << target
         (u00, u01), (u10, u11) = gate_matrix_2x2(op.name, op.params)

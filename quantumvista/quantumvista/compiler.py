@@ -148,7 +148,7 @@ def _format_angle(rad: float) -> str:
                 an = abs(numer)
                 num_part = "pi" if an == 1 else f"{an}*pi"
                 return f"{sign}{num_part}" if denom == 1 else f"{sign}{num_part}/{denom}"
-    return f"{rad:.6f}"
+    return repr(float(rad))  # full precision: the exported program must run the same circuit
 
 
 def to_qasm2(circuit: QuantumCircuit, include_measurements: bool = False) -> str:
@@ -164,19 +164,13 @@ def to_qasm2(circuit: QuantumCircuit, include_measurements: bool = False) -> str
 
     for op in circuit.ops:
         tag = op.label or op.name
-        if tag in ("cx", "cy", "cz"):
-            lines.append(f"{tag} q[{op.controls[0]}],q[{op.targets[0]}];")
-        elif tag == "cp":
-            lines.append(f"cp({_format_angle(op.params[0])}) q[{op.controls[0]}],q[{op.targets[0]}];")
-        elif tag == "ccx":
-            lines.append(f"ccx q[{op.controls[0]}],q[{op.controls[1]}],q[{op.targets[0]}];")
-        elif tag == "swap":
-            lines.append(f"swap q[{op.targets[0]}],q[{op.targets[1]}];")
-        elif op.params:
-            p_str = ",".join(_format_angle(p) for p in op.params)
-            lines.append(f"{op.name}({p_str}) q[{op.targets[0]}];")
-        else:
-            lines.append(f"{op.name} q[{op.targets[0]}];")
+        if op.controls and tag == op.name:  # unlabelled controlled gate, e.g. GateOp("rx", controls=(0,))
+            tag = "c" * len(op.controls) + op.name
+        if tag == "cswap" or (tag == "swap" and op.controls):
+            tag = "cswap"
+        params = f"({','.join(_format_angle(p) for p in op.params)})" if op.params else ""
+        qubits = ",".join(f"q[{q}]" for q in (*op.controls, *op.targets))
+        lines.append(f"{tag}{params} {qubits};")
 
     if include_measurements:
         lines.append("")
@@ -275,6 +269,30 @@ def from_qasm2(qasm_source: str) -> QuantumCircuit:
         elif gate_name == "ccx":
             _req(3, 0)
             qc.ccx(qubits[0], qubits[1], qubits[2])
+        elif gate_name == "sxdg":
+            _req(1, 0)
+            qc.sxdg(qubits[0])
+        elif gate_name == "u2":
+            _req(1, 2)
+            qc.u2(params[0], params[1], qubits[0])
+        elif gate_name in ("crx", "cry", "crz"):
+            _req(2, 1)
+            getattr(qc, gate_name)(params[0], qubits[0], qubits[1])
+        elif gate_name == "ch":
+            _req(2, 0)
+            qc.ch(qubits[0], qubits[1])
+        elif gate_name == "cu3":
+            _req(2, 3)
+            qc.cu3(params[0], params[1], params[2], qubits[0], qubits[1])
+        elif gate_name in ("rzz", "rxx", "ryy"):
+            _req(2, 1)
+            getattr(qc, gate_name)(params[0], qubits[0], qubits[1])
+        elif gate_name == "iswap":
+            _req(2, 0)
+            qc.iswap(qubits[0], qubits[1])
+        elif gate_name == "cswap":
+            _req(3, 0)
+            qc.cswap(qubits[0], qubits[1], qubits[2])
         else:
             raise ValueError(f"Unsupported gate '{gate_name}' in QASM parser.")
 
