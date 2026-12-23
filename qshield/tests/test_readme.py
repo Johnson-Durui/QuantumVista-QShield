@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from qshield.cli import main
+from qshield.keystore import _patiently
 from test_scanner import VULNERABLE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +33,8 @@ def replay(commands, folder, monkeypatch, capsys):
     for line in commands:
         shown.append(line)
         if line == "# now change one word in note.txt":
-            note.write_text(note.read_text(encoding="utf-8").replace("eight", "nine"), encoding="utf-8")
+            changed = note.read_text(encoding="utf-8").replace("eight", "nine")
+            _patiently(lambda: note.write_text(changed, encoding="utf-8"))
         else:
             program, *args = line.removeprefix("$ ").split()
             assert program == "qshield"

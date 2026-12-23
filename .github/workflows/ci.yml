@@ -72,6 +72,7 @@ jobs:
   sanitizers:
     name: Address and undefined-behaviour sanitizers
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -87,6 +88,15 @@ jobs:
         run: |
           export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
           python -m qshield conformance
+          python -m pytest tests
+      - run: python quantumvista/cpp_core/build_native.py --debug --strict --sanitize address,undefined
+      - name: tests of the simulator with the instrumented library
+        working-directory: quantumvista
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
           python -m pytest tests
 
   vectors:

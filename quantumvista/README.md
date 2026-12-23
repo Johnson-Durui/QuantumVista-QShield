@@ -18,7 +18,7 @@
 | 表面码（多轮含错测量） | 唯象噪声模型的逻辑错误率 | 蒙特卡洛 | Stim 1.16.0 采样，PyMatching 比较权重 | d = 3 时 0.0852 对 0.0826，权重 0 差异 |
 | BP+OSD | 双变量自行车码（[[72,12,6]]、[[144,12,12]]）的逻辑错误率 | 蒙特卡洛 | ldpc 2.4.1，相同设置 | p = 0.03 时 0.0393 对 0.0393 |
 | Grover | 最多 16 比特的搜索；标记项来自一个玩具哈希，不是 SHA-256 | 精确 | 解析式 sin²((2k+1)θ) | 1.8e-13 |
-| Shor（椭圆曲线） | p ≤ 1021 的小曲线上的离散对数，给出两种成功率：一次取整，以及最多九个候选逐个用 Q 验证 | 精确 | NumPy，二维 FFT | 6.7e-16 |
+| Shor（椭圆曲线） | p ≤ 1021 的小曲线上的离散对数，给出两种成功率：一次取整，以及最多九个候选逐个用 Q 验证 | 精确 | NumPy，二维 FFT | 7.8e-16 |
 
 PyMatching 如果用 Stim 错误模型给出的权重（合并平行边），在多轮测量的模型上比我们的均匀权重更好：d = 3 时 0.0709 对 0.0852。
 
@@ -53,7 +53,7 @@ A quantum circuit simulator written in C++20 and driven from Python. Every engin
 | Surface code, repeated noisy measurement | logical error rate in the phenomenological noise model | Monte Carlo | Stim 1.16.0 sampling, PyMatching weights | 0.0852 against 0.0826 at d = 3; weights identical |
 | BP+OSD | logical error rate of bivariate bicycle codes ([[72,12,6]], [[144,12,12]]) | Monte Carlo | ldpc 2.4.1, same settings | 0.0393 against 0.0393 at p = 0.03 |
 | Grover | search on up to 16 qubits; the marked items come from a toy hash, not SHA-256 | exact | closed form sin²((2k+1)θ) | 1.8e-13 |
-| Shor, elliptic curves | discrete logarithms on small curves (p ≤ 1021), with two success rates: one rounding, and up to nine candidates each checked against Q | exact | NumPy, 2D FFT | 6.7e-16 |
+| Shor, elliptic curves | discrete logarithms on small curves (p ≤ 1021), with two success rates: one rounding, and up to nine candidates each checked against Q | exact | NumPy, 2D FFT | 7.8e-16 |
 
 PyMatching with weights from Stim's error model (parallel edges merged) decodes the repeated-measurement model better than our uniform weights: 0.0709 against 0.0852 at d = 3.
 

@@ -380,7 +380,7 @@ def shor_vs_numpy() -> Dict[str, Any]:
     from quantumvista.verticals.shor_ecdlp import curve_points, point_order, run_shor_ecdlp
 
     worst, cases = 0.0, 0
-    for p, m in ((13, 5), (43, 6), (79, 7), (97, 7)):
+    for p, m in ((13, 5), (43, 6), (43, 7), (79, 7), (97, 7)):
         g = max(curve_points(p, 0, 7), key=lambda pt: point_order(p, 0, 7, pt))
         r = point_order(p, 0, 7, g)
         for d in sorted({1, r // 3 + 1, r - 1}):

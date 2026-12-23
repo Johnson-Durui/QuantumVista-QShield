@@ -43,6 +43,18 @@ def default_home() -> Path:
     return Path(env).expanduser() if env else Path.home() / ".qshield"
 
 
+def _patiently(action):
+    """On Windows a virus scanner may hold a file for a moment after it was written: try again for up to a second."""
+    for wait in (0.02, 0.05, 0.1, 0.3, 0.5):
+        try:
+            return action()
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            time.sleep(wait)
+    return action()
+
+
 def _b64(b: bytes) -> str:
     return base64.b64encode(b).decode("ascii")
 
@@ -118,8 +130,8 @@ class KeyStore:
             self.dir.mkdir(parents=True, exist_ok=True)
             path = self._path(key_id)
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
-            os.replace(tmp, path)
+            _patiently(lambda: tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8"))
+            _patiently(lambda: os.replace(tmp, path))
         return self._record(doc)
 
     @staticmethod
@@ -131,7 +143,7 @@ class KeyStore:
         path = self._path(key_id)
         if not path.is_file():
             raise KeyStoreError(f"no key {key_id}")
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(_patiently(lambda: path.read_text(encoding="utf-8")))
         if doc.get("format") != FORMAT:
             raise KeyStoreError("unknown key file format")
         return doc
@@ -167,8 +179,8 @@ class KeyStore:
                 doc["revoked"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "reason": reason.strip()[:200]}
                 path = self._path(key_id)
                 tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
-                os.replace(tmp, path)
+                _patiently(lambda: tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8"))
+                _patiently(lambda: os.replace(tmp, path))
         return self._record(doc)
 
     # ------------------------------------------------------------------ use ---

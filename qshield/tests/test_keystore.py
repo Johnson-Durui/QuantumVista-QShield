@@ -60,3 +60,23 @@ def test_short_passphrase_and_unknown_algorithm_are_refused(qshield_home):
         ks.create("k", "ML-DSA-65", "short")
     with pytest.raises(KeyStoreError):
         ks.create("k", "RSA-2048", "long enough passphrase")
+
+
+def test_a_file_held_for_a_moment_is_tried_again(monkeypatch):
+    from qshield import keystore
+    monkeypatch.setattr(keystore.os, "name", "nt")
+    monkeypatch.setattr(keystore.time, "sleep", lambda s: None)
+    left = [PermissionError(), PermissionError()]
+
+    def action():
+        if left:
+            raise left.pop()
+        return "done"
+
+    assert keystore._patiently(action) == "done"
+
+    def never():
+        raise PermissionError("still held")
+
+    with pytest.raises(PermissionError):
+        keystore._patiently(never)

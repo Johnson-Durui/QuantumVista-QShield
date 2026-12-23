@@ -43,7 +43,7 @@ def rates(prob: np.ndarray, r: int, d: int):
     return single, nine
 
 
-@pytest.mark.parametrize("p,m", [(13, 5), (43, 6), (79, 7), (97, 7)])
+@pytest.mark.parametrize("p,m", [(13, 5), (43, 6), (43, 7), (79, 7), (97, 7)])  # (43, 7) is the plate of the web page
 def test_distribution_and_both_success_rates(p, m):
     g = max(curve_points(p, 0, 7), key=lambda pt: point_order(p, 0, 7, pt))
     r = point_order(p, 0, 7, g)
