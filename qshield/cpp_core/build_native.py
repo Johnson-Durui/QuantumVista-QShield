@@ -70,8 +70,8 @@ def _decode(raw: bytes | None) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def _run(cmd: list[str] | str, *, shell: bool = False, cwd: Path | None = None) -> tuple[int, str]:
-    res = subprocess.run(cmd, shell=shell, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def _run(cmd: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> tuple[int, str]:
+    res = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return res.returncode, _decode(res.stdout)
 
 
@@ -95,6 +95,26 @@ def _find_vcvars64() -> Path | None:
     return None
 
 
+def _msvc_environment() -> dict[str, str]:
+    """The environment in which cl runs: the present one, or the one Visual Studio's own script sets up.
+
+    build_native then starts cl itself. A batch file would have to be written in the console's code page,
+    and a folder such as 项目 would not survive that.
+    """
+    if shutil.which("cl"):
+        return dict(os.environ)
+    vcvars = _find_vcvars64()
+    if vcvars is None:
+        raise FileNotFoundError
+    # /u: the list of variables comes back in UTF-16, whatever the code page is
+    res = subprocess.run(f'cmd.exe /u /d /s /c "call "{vcvars}" >nul 2>nul && set"', stdout=subprocess.PIPE)
+    lines = res.stdout.decode("utf-16-le", errors="replace").splitlines()
+    env = {name.upper(): value for name, eq, value in (line.partition("=") for line in lines) if name and eq}
+    if not shutil.which("cl", path=env.get("PATH", "")):
+        raise FileNotFoundError
+    return env
+
+
 def _build_msvc(args: argparse.Namespace, out: Path, workdir: Path) -> str:
     flags = ["/nologo", "/utf-8", "/std:c++20", "/EHsc", "/permissive-", "/W4", "/LD"]
     flags += ["/Od", "/Zi"] if args.debug else ["/O2"]
@@ -106,17 +126,9 @@ def _build_msvc(args: argparse.Namespace, out: Path, workdir: Path) -> str:
         flags.append("/WX")
     if args.sanitize:
         flags.append("/fsanitize=address")
-    srcs = " ".join(f'"{HERE / s}"' for s in SOURCES)
-    cl_line = f'cl {" ".join(flags)} {srcs} bcrypt.lib /Fe:"{out}" /Fo:"{workdir}\\\\"'
-    if shutil.which("cl"):
-        code, text = _run(cl_line, shell=True, cwd=workdir)
-    else:
-        vcvars = _find_vcvars64()
-        if vcvars is None:
-            raise FileNotFoundError
-        bat = workdir / "build.bat"
-        bat.write_text(f'@echo off\r\ncall "{vcvars}" >nul\r\n{cl_line}\r\n', encoding="utf-8")
-        code, text = _run(["cmd.exe", "/c", str(bat)], cwd=workdir)
+    env = _msvc_environment()
+    cmd = [shutil.which("cl", path=env.get("PATH")), *flags, *(str(HERE / s) for s in SOURCES), "bcrypt.lib", f"/Fe:{out}", f"/Fo:{workdir}\\"]
+    code, text = _run(cmd, cwd=workdir, env=env)
     if code != 0:
         raise RuntimeError(f"MSVC build failed (exit {code}):\n{text}")
     warnings = [ln for ln in text.splitlines() if " warning C" in ln]
