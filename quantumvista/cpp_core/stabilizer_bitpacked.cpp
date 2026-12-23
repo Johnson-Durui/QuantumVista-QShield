@@ -3,6 +3,7 @@
 // CZ, SWAP and single-qubit Z measurements anywhere in the circuit. Up to 2048
 // qubits. Shots run independently (several threads with --openmp).
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <random>
