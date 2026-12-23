@@ -15,18 +15,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-22.04, windows-latest, macos-latest]  # an older Ubuntu, so the Linux wheel loads on older systems too
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip wheel ./qshield ./quantumvista --no-deps -w dist
-      - run: pip install --no-index --find-links dist qshield
-      - run: qshield conformance
+      - name: install the wheels where there is no source, and check them
+        run: |
+          pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          qshield conformance
+          quantumvista doctor
+          quantumvista shor
+        shell: bash
       - uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.os }}

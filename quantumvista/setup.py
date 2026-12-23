@@ -5,22 +5,19 @@ NativeCoreUnavailable with instructions.
 """
 
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
 
 from setuptools import setup
+from setuptools.command.bdist_wheel import bdist_wheel
 from setuptools.command.build_py import build_py
 from setuptools.dist import Distribution
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "cpp_core"))
 from build_native import library_name  # noqa: E402
-
-try:
-    from wheel.bdist_wheel import bdist_wheel
-except ImportError:  # pragma: no cover
-    bdist_wheel = None
 
 
 def up_to_date(lib: Path) -> bool:
@@ -40,17 +37,19 @@ class BuildWithNative(build_py):
 
 
 class BinaryDistribution(Distribution):
-    def has_ext_modules(self):
-        return (HERE / "quantumvista" / "_native" / library_name()).is_file()
+    def has_ext_modules(self):  # asked before the library is built, and decides whether the wheel is named after the system
+        return os.environ.get("QUANTUMVISTA_SKIP_NATIVE_BUILD") != "1" or (HERE / "quantumvista" / "_native" / library_name()).is_file()
 
 
-cmdclass = {"build_py": BuildWithNative}
-if bdist_wheel is not None:
-    class PlatformWheel(bdist_wheel):
-        """The library is loaded with ctypes: one wheel per platform, any Python 3."""
-        def get_tag(self):
-            _, _, plat = super().get_tag()
-            return "py3", "none", plat
-    cmdclass["bdist_wheel"] = PlatformWheel
+class PlatformWheel(bdist_wheel):
+    """The library is loaded with ctypes: one wheel per platform, any Python 3."""
 
-setup(cmdclass=cmdclass, distclass=BinaryDistribution)
+    def get_tag(self):
+        _, _, plat = super().get_tag()
+        if sys.platform == "darwin":  # one processor type, and the system version the library was built for
+            version = os.environ.get("MACOSX_DEPLOYMENT_TARGET") or platform.mac_ver()[0]
+            plat = f"macosx_{version.split('.')[0]}_0_{platform.machine()}"
+        return "py3", "none", plat
+
+
+setup(cmdclass={"build_py": BuildWithNative, "bdist_wheel": PlatformWheel}, distclass=BinaryDistribution)
