@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=70.1"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "quantumvista"
 version = "10.0.0"
 description = "Quantum circuit simulator with a C++20 core; its engines are compared with NumPy, Qiskit, Stim, PyMatching and ldpc."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
 classifiers = [
@@ -28,9 +29,10 @@ quantumvista = "quantumvista.cli:main"
 include = ["quantumvista*"]
 
 [tool.setuptools.package-data]
-quantumvista = ["_native/*", "web/*", "web/**/*"]
+quantumvista = ["_native/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # the package next to the tests, from whatever folder pytest is started
 addopts = "-q"
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]

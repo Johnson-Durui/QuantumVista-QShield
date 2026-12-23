@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=70.1"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "qshield"
 version = "3.0.0"
 description = "ML-KEM, ML-DSA and SLH-DSA written from scratch in C++20 and checked against NIST's official test vectors. Research code, not audited."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = []
 classifiers = [
@@ -32,5 +33,6 @@ qshield = ["_native/*", "conformance/data/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # the package next to the tests, from whatever folder pytest is started
 addopts = "-q"
 markers = ["slow: takes more than a few seconds"]
