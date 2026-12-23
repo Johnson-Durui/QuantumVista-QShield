@@ -1,50 +1,14 @@
 ---
-name: Bug report
-about: Report a reproducible defect in QuantumVista Studio or QShield PQC Enterprise
-title: "[Bug] <component>: <short summary>"
-labels: ["bug", "triage"]
-assignees: []
+name: 报告错误 · Bug report
+about: 结果不对、报错或打不开 · A wrong result, an error, something that does not open
 ---
 
-<!-- SECURITY VULNERABILITIES: do NOT file here. Use private reporting, see SECURITY.md. -->
+<!-- 安全漏洞请不要写在这里，见 SECURITY.md。 Security problems: please see SECURITY.md instead. -->
 
-## Affected product
+**在哪里 · Where**（网页 the page / qshield / quantumvista）
 
-- [ ] QuantumVista Studio `v9.0.x` (`quantumvista/`, `:8765`)
-- [ ] QShield PQC Enterprise `v2.0.x` (`qshield/`, `:8788`)
-- [ ] Portfolio tooling (`scripts/`, `docs/`, CI)
+**做了什么，看到了什么 · What you did and what you saw**
 
-**Component** (e.g. `cpp_core/shor_ecdlp_grover_engine.cpp`, `qshield/bitcoin/`, `POST /api/v1/bitcoin/hybrid-migrate`, `frontend/src/...`):
+**本来应该怎样 · What you expected**
 
-## Description
-
-A clear and concise description of the bug.
-
-## Steps to reproduce
-
-```powershell
-# exact commands / request payloads
-```
-
-## Expected behaviour
-
-## Actual behaviour (logs, stack trace, HTTP status, screenshot)
-
-```text
-```
-
-## Environment
-
-| Item | Value |
-| :--- | :--- |
-| OS | Windows 11 / Ubuntu 24.04 / macOS ... |
-| Compiler | MSVC 2022 17.x / GCC / Clang |
-| Python | 3.11.x |
-| Node.js | 20.x |
-| `python -m quantumvista doctor` / `python -m qshield doctor` | `26/26` / `7/7` ? |
-
-## Checklist
-
-- [ ] I ran `powershell -ExecutionPolicy Bypass -File scripts/verify_all.ps1` and noted the failing stage
-- [ ] I searched existing issues
-- [ ] No private keys, tokens or production data are included in this report
+**`qshield doctor` 或 `quantumvista doctor` 的输出，或者浏览器和版本 · The output of doctor, or your browser and version**

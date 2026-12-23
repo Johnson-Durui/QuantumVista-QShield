@@ -161,7 +161,9 @@ def main(argv: list[str] | None = None) -> int:
     fetch(args.update_lock)
     sys.path.insert(0, str(ROOT / "scripts"))
     from vector_packs import build_packs, committed_packs_differ  # noqa: E402  (same folder)
-    if args.pack or args.full_only or args.check_packs or not (CACHE / "full.jsonl.gz").is_file():
+    full = CACHE / "full.jsonl.gz"
+    newest = max(p.stat().st_mtime for p in (PINNED, ROOT / "scripts/vector_packs.py", *CACHE.glob("*/**/*")) if p.is_file())
+    if args.pack or args.full_only or args.check_packs or not full.is_file() or full.stat().st_mtime < newest:
         build_packs(CACHE, REPOS, LICENCES, CORE_PACK, SITE_PACK, full_only=not args.pack)
     if args.check_packs:
         differ = committed_packs_differ(CACHE, CORE_PACK, SITE_PACK)

@@ -1,97 +1,25 @@
 cff-version: 1.2.0
-message: "If you use this software in your research, teaching, or post-quantum migration planning, please cite it using the metadata below."
-title: "QuantumVista Studio v9.0 & QShield PQC Enterprise v2.0: A 33-Engine C++20 Pure-Software Quantum Simulation, Bitcoin Quantum Cryptanalysis and Post-Quantum Cryptography Migration Platform"
+message: "If you use this software, please cite it as below."
+title: "Spear and Shield: QuantumVista and QShield"
 abstract: >-
-  A dual-flagship, zero-hardware-dependency open-source platform delivering 33 native
-  C++20 AVX2/OpenMP engines. QuantumVista Studio v9.0.0 (26 engines) provides
-  statevector / stabilizer / MPS / density-matrix / MPO simulation, six fault-tolerant
-  QEC families, a multi-level compiler, real-data quantum optimization solvers, and an
-  exact statevector simulator of Shor's elliptic-curve discrete logarithm algorithm with
-  2D inverse QFT, Grover proof-of-work pre-image amplification, and FTQC resource estimates
-  for secp256k1. QShield PQC Enterprise v2.0.0 (7 zero-dependency engines) implements
-  NIST FIPS 202/203/204/205, SP 800-38D AES-256-GCM, RFC 7748 X25519, SHA-256/RIPEMD-160,
-  secp256k1 with RFC 6979 ECDSA and BIP-340 Schnorr, and BIP-360 (P2QRH) hybrid
-  classical + ML-DSA / SLH-DSA Bitcoin witnesses, together with a CBOM scanner,
-  tamper-evident KMS, three-tier PQC PKI and a Bitcoin UTXO quantum-exposure auditor.
+  An exact simulation of Shor's algorithm on small elliptic curves and
+  from-scratch C++20 implementations of ML-KEM, ML-DSA and SLH-DSA, checked
+  against the official test vectors of NIST, Wycheproof and the Bitcoin
+  improvement proposals. Both run in the browser as WebAssembly.
 type: software
 authors:
   - name: "Johnson-Durui"
-    alias: "Johnson-Durui"
 repository-code: "https://github.com/Johnson-Durui/QuantumVista-QShield"
-url: "https://github.com/Johnson-Durui/QuantumVista-QShield"
-version: "9.0.0"
-date-released: "2026-12-09"
+url: "https://johnson-durui.github.io/QuantumVista-QShield/"
+version: "10.0.0"
+date-released: "2026-12-23"
 license: MIT
 keywords:
-  - quantum computing
-  - quantum simulation
-  - quantum error correction
-  - Shor algorithm
+  - Shor's algorithm
   - elliptic curve discrete logarithm
-  - secp256k1
-  - Bitcoin
-  - Grover search
-  - fault-tolerant quantum computing
+  - quantum circuit simulation
   - post-quantum cryptography
   - ML-KEM
   - ML-DSA
   - SLH-DSA
-  - BIP-360
-  - C++20
-  - AVX2
-  - OpenMP
-references:
-  - type: article
-    title: "Polynomial-Time Algorithms for Prime Factorization and Discrete Logarithms on a Quantum Computer"
-    authors:
-      - family-names: Shor
-        given-names: Peter W.
-    journal: "SIAM Journal on Computing"
-    volume: 26
-    issue: "5"
-    start: 1484
-    end: 1509
-    year: 1997
-    doi: "10.1137/S0097539795293172"
-  - type: conference-paper
-    title: "Quantum Resource Estimates for Computing Elliptic Curve Discrete Logarithms"
-    authors:
-      - family-names: Roetteler
-        given-names: Martin
-      - family-names: Naehrig
-        given-names: Michael
-      - family-names: Svore
-        given-names: Krysta M.
-      - family-names: Lauter
-        given-names: Kristin
-    collection-title: "Advances in Cryptology - ASIACRYPT 2017"
-    year: 2017
-    doi: "10.1007/978-3-319-70697-9_9"
-  - type: article
-    title: "The impact of hardware specifications on reaching quantum advantage in the fault tolerant regime"
-    authors:
-      - family-names: Webber
-        given-names: Mark
-      - family-names: Elfving
-        given-names: Vincent
-      - family-names: Weidt
-        given-names: Sebastian
-      - family-names: Hensinger
-        given-names: Winfried K.
-    journal: "AVS Quantum Science"
-    volume: 4
-    issue: "1"
-    year: 2022
-    doi: "10.1116/5.0073075"
-  - type: standard
-    title: "FIPS 204: Module-Lattice-Based Digital Signature Standard"
-    authors:
-      - name: "National Institute of Standards and Technology"
-    year: 2024
-    doi: "10.6028/NIST.FIPS.204"
-  - type: standard
-    title: "FIPS 205: Stateless Hash-Based Digital Signature Standard"
-    authors:
-      - name: "National Institute of Standards and Technology"
-    year: 2024
-    doi: "10.6028/NIST.FIPS.205"
+  - WebAssembly
