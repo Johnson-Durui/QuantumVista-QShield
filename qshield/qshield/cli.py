@@ -52,8 +52,7 @@ def _key_id(store, name: str) -> str:
 
 
 def _key_line(rec) -> str:
-    revoked = "  revoked" if rec.revoked else ""
-    return f"{rec.id}  {rec.algorithm:<22} {rec.label:<16} {len(rec.public_key):>5} B public key, fingerprint {rec.public_json()['fingerprint']}{revoked}"
+    return f"{rec.id}  {rec.label:<16}  {rec.algorithm:<18}  {rec.public_json()['fingerprint']}{'  revoked' if rec.revoked else ''}"
 
 
 def _library_or_exit():
@@ -118,7 +117,11 @@ def cmd_keygen(args) -> int:
     _library_or_exit()
     from .keystore import KeyStore
     rec = KeyStore().create(args.label or args.algorithm, args.algorithm, _passphrase(args, confirm=True))
-    _out(rec.public_json()) if args.json else print(_key_line(rec))
+    if args.json:
+        _out(rec.public_json())
+    else:
+        print(f'{rec.algorithm} key "{rec.label}", id {rec.id}')
+        print(f"public key {len(rec.public_key)} bytes, fingerprint {rec.public_json()['fingerprint']}")
     return 0
 
 
@@ -128,7 +131,8 @@ def cmd_keys(args) -> int:
     if args.json:
         _out([r.public_json() for r in records])
     else:
-        print("\n".join(map(_key_line, records)) or "no keys yet; make one with `qshield keygen`")
+        head = f"{'id':<16}  {'label':<16}  {'algorithm':<18}  fingerprint of the public key"
+        print("\n".join([head, *map(_key_line, records)]) if records else "no keys yet; make one with `qshield keygen`")
     return 0
 
 

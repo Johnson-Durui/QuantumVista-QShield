@@ -60,8 +60,9 @@ def report(public_key: Tuple[int, int]) -> Tuple[str, Optional[int]]:
     right = landed == tuple(public_key)
     ruler = {(k * x, k * y) for k in range(-r, r + 1) if k}
     half = r // 2
-    lines = [f"y² = x³ + 7 (mod {p}) has {r} points. Start G = {g}, public key Q = {tuple(public_key)}.",
-             f"From G and Q alone, {run['total_qubits']} simulated qubits give {4 ** BITS} readings. They pile up here:", ""]
+    lines = [f"The curve y² = x³ + 7 (mod {p}) has {r} points.",
+             f"Start G = {g}, public key Q = {tuple(public_key)}.",
+             f"From G and Q alone, {run['total_qubits']} simulated qubits give {4 ** BITS} readings.", "They pile up here:", ""]
     for v in range(ROWS, -ROWS - 1, -1):
         lines.append("  " + " ".join("+" if (u, v) == (0, 0) else "·" if (u, v) not in spots else "●" if (u, v) in ruler else "○"
                                      for u in range(-half, half + 1)))
@@ -69,6 +70,6 @@ def report(public_key: Tuple[int, int]) -> Tuple[str, Optional[int]]:
               f"Measure  {x} right of the centre, {abs(y)} {'up' if y > 0 else 'down'}",
               f"Divide   {_sum_line(x, y, d, r)}",
               f"Check    {d} hops from G land on {'Q: the secret key is ' + str(d) if right else str(landed) + ', which is not Q'}", "",
-              f"One reading gives the key with probability {run['success_probability_one_rounding']:.1%}; checking up to 9 nearby",
-              f"readings against Q raises that to {run['success_probability_up_to_nine_candidates']:.1%}."]
+              f"One reading gives the key with probability {run['success_probability_one_rounding']:.1%},",
+              f"or {run['success_probability_up_to_nine_candidates']:.1%} if up to 9 nearby readings are checked against Q."]
     return "\n".join(lines), d if right else None

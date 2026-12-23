@@ -21,12 +21,16 @@ Sign a file, change one word, and the signature is void:
 
 ```console
 $ qshield keygen --label me
-abded6d0c241d16b  ML-DSA-65              me                1952 B public key, fingerprint a166107d69ba94d5c6a478bcf92d3cde
+Passphrase:
+Repeat it:
+ML-DSA-65 key "me", id 55213efee08110b5
+public key 1952 bytes, fingerprint 050f6467a7e2f7455be070946a217884
 $ qshield sign note.txt --key me
+Passphrase:
 wrote note.txt.sig (3309 bytes)
 $ qshield verify note.txt --key me --signature note.txt.sig
 valid
-$ sed -i 's/eight/nine/' note.txt
+# now change one word in note.txt
 $ qshield verify note.txt --key me --signature note.txt.sig
 INVALID
 ```

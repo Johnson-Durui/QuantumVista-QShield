@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>矛与盾 · QuantumVista · QShield</title>
 <meta name="description" content="旧锁里藏着一条直线，量子计算机一眼就能看见。新锁把每个点都推歪了一点，线就找不回来了。">
+<meta property="og:title" content="矛与盾 · Spear and Shield">
+<meta property="og:description" content="旧锁里藏着一条直线，量子计算机一眼就能看见。新锁把每个点都推歪了一点，线就找不回来了。">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://johnson-durui.github.io/QuantumVista-QShield/">
+<meta property="og:image" content="https://johnson-durui.github.io/QuantumVista-QShield/img/card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/style.css">
@@ -148,8 +156,10 @@ pip install ./qshield ./quantumvista</code></pre>
       <h3>QuantumVista</h3>
       <p data-t="qv_what">量子线路模拟器，矛就是它的 Shor 引擎。每个引擎都和独立的工具对过数。</p>
       <figure class="shot"><pre tabindex="0">$ quantumvista shor
-y² = x³ + 7 (mod 43) has 31 points. Start G = (2, 12), public key Q = (37, 36).
-From G and Q alone, 19 simulated qubits give 16384 readings. They pile up here:
+The curve y² = x³ + 7 (mod 43) has 31 points.
+Start G = (2, 12), public key Q = (37, 36).
+From G and Q alone, 19 simulated qubits give 16384 readings.
+They pile up here:
 
   · · · · · · · · · · · · · · · · · · · · · ● · · · · · · · · ·
   · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · ·
@@ -177,20 +187,24 @@ Measure  3 right of the centre, 5 up
 Divide   3 × 12 = 36 = 31 + 5
 Check    12 hops from G land on Q: the secret key is 12
 
-One reading gives the key with probability 87.0%; checking up to 9 nearby
-readings against Q raises that to 91.9%.</pre></figure>
+One reading gives the key with probability 87.0%,
+or 91.9% if up to 9 nearby readings are checked against Q.</pre></figure>
       <p class="more"><a href="https://github.com/Johnson-Durui/QuantumVista-QShield/tree/main/quantumvista">quantumvista/</a></p>
     </article>
     <article class="program">
       <h3>QShield</h3>
       <p data-t="qs_what">手写的 ML-KEM、ML-DSA、SLH-DSA，不依赖任何密码库。上面的验算用的就是它。</p>
       <figure class="shot"><pre tabindex="0">$ qshield keygen --label me
-abded6d0c241d16b  ML-DSA-65              me                1952 B public key, fingerprint a166107d69ba94d5c6a478bcf92d3cde
+Passphrase:
+Repeat it:
+ML-DSA-65 key "me", id 55213efee08110b5
+public key 1952 bytes, fingerprint 050f6467a7e2f7455be070946a217884
 $ qshield sign note.txt --key me
+Passphrase:
 wrote note.txt.sig (3309 bytes)
 $ qshield verify note.txt --key me --signature note.txt.sig
 valid
-$ sed -i 's/eight/nine/' note.txt
+# now change one word in note.txt
 $ qshield verify note.txt --key me --signature note.txt.sig
 INVALID</pre></figure>
       <p class="more"><a href="https://github.com/Johnson-Durui/QuantumVista-QShield/tree/main/qshield">qshield/</a></p>

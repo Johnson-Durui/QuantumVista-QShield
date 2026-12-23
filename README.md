@@ -45,8 +45,10 @@ quantumvista shor
 
 ```console
 $ quantumvista shor
-y² = x³ + 7 (mod 43) has 31 points. Start G = (2, 12), public key Q = (37, 36).
-From G and Q alone, 19 simulated qubits give 16384 readings. They pile up here:
+The curve y² = x³ + 7 (mod 43) has 31 points.
+Start G = (2, 12), public key Q = (37, 36).
+From G and Q alone, 19 simulated qubits give 16384 readings.
+They pile up here:
 
   · · · · · · · · · · · · · · · · · · · · · ● · · · · · · · · ·
   · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · ·
@@ -74,8 +76,8 @@ Measure  3 right of the centre, 5 up
 Divide   3 × 12 = 36 = 31 + 5
 Check    12 hops from G land on Q: the secret key is 12
 
-One reading gives the key with probability 87.0%; checking up to 9 nearby
-readings against Q raises that to 91.9%.
+One reading gives the key with probability 87.0%,
+or 91.9% if up to 9 nearby readings are checked against Q.
 ```
 
 它还能模拟含噪线路、张量网络、自旋链和量子纠错码。每个引擎算什么、精确不精确、和哪个独立的工具比过、差了多少，[一张表](quantumvista/README.md)写清楚。
@@ -84,12 +86,16 @@ readings against Q raises that to 91.9%.
 
 ```console
 $ qshield keygen --label me
-abded6d0c241d16b  ML-DSA-65              me                1952 B public key, fingerprint a166107d69ba94d5c6a478bcf92d3cde
+Passphrase:
+Repeat it:
+ML-DSA-65 key "me", id 55213efee08110b5
+public key 1952 bytes, fingerprint 050f6467a7e2f7455be070946a217884
 $ qshield sign note.txt --key me
+Passphrase:
 wrote note.txt.sig (3309 bytes)
 $ qshield verify note.txt --key me --signature note.txt.sig
 valid
-$ sed -i 's/eight/nine/' note.txt
+# now change one word in note.txt
 $ qshield verify note.txt --key me --signature note.txt.sig
 INVALID
 ```

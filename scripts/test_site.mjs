@@ -56,6 +56,15 @@ const spear = new Spear(await loadWasm(readFileSync(join(root, 'site/wasm/spear.
 const c = spear.curve(43, 0, 7), m = 7, M = 1 << m;
 check(c.r === 31 && c.N === 31, 'y^2 = x^3 + 7 over 43 has 31 points, a prime number');
 const form = new ClosedForm(c.r, M);
+// the numbers the READMEs quote: cases on the page, readings, qubits
+{
+  const cases = JSON.parse(readFileSync(join(root, 'site/data/cases.json'), 'utf8')).cases.length;
+  const numbers = [cases.toLocaleString('en-US'), (M * M).toLocaleString('en-US'), String(2 * m + Math.ceil(Math.log2(c.r))), String(c.r)];
+  for (const name of ['README.md', 'README.en.md']) {
+    const text = readFileSync(join(root, name), 'utf8');
+    for (const k of numbers) check(new RegExp(`(^|[^0-9,.])${k}([^0-9]|$)`, 'm').test(text), `${name} mentions ${k}`);
+  }
+}
 for (const d of [1, 5, 12, 30]) {
   const Q = spear.mul(c, c.G, d), res = spear.distribution(c, Q, m);
   const plate = toPlate(res.prob, M), closed = form.plate(d);
