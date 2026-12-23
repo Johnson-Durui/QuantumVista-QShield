@@ -18,6 +18,7 @@ from .molecular_pes import (
 )
 from .qaoa_combinatorial import DEFAULT_WEIGHTED_GRAPH_8Q, solve_weighted_maxcut_qaoa
 from .qpe import run_qpe_eigenphase
+from .shor_ecdlp import CURVE_PRESETS, run_shor_ecdlp
 from .shor_exact import run_exact_shor_factorization
 from .spin_models import heisenberg_chain, ising_2d, lowest_levels
 
@@ -38,7 +39,9 @@ __all__ = [
     "lowest_levels",
     "pauli_hamiltonian_to_matrix",
     "run_density_matrix_unitary_zne",
+    "CURVE_PRESETS",
     "run_exact_shor_factorization",
+    "run_shor_ecdlp",
     "run_qpe_eigenphase",
     "solve_weighted_maxcut_qaoa",
     "sto3g_diatomic",
