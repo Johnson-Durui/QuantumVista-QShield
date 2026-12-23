@@ -1,80 +1,32 @@
-# =============================================================================
-# QuantumVista Studio v9.0.0 + QShield PQC Enterprise v2.0.0 -- Root .gitignore
-# Keeps: all source (.cpp/.h/.py/.ts/.tsx), docs/, docs/figures/*.svg,
-#        docs/screenshots/*.png, cpp_core/CMakeLists.txt, cpp_core/build_native.py,
-#        prebuilt cpp_core/*.dll (shipped for zero-toolchain quick start).
-# =============================================================================
-
-# ---- Python -----------------------------------------------------------------
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
 *.egg-info/
-.eggs/
+.pytest_cache/
 .venv/
 venv/
-env/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-.coverage.*
-htmlcov/
-pip-wheel-metadata/
 
-# ---- Node / Vite ------------------------------------------------------------
-node_modules/
-.vite/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-frontend/dist/
-
-# ---- Native C++20 intermediate build artifacts (MSVC / GCC / Clang) ---------
+# Built, never committed: native libraries, wheels, WebAssembly
+_native/
+build/
+dist/
 *.obj
 *.o
-*.exp
 *.lib
+*.exp
 *.pdb
-*.ilk
-*.idb
-*.ipdb
-*.iobj
-cpp_core/build/
-CMakeCache.txt
-CMakeFiles/
-cmake-build-*/
-scripts/_tmp_w4wx/
-
-# ---- Runtime databases, logs & scratch --------------------------------------
-*.db
-*.db-wal
-*.db-shm
-*.sqlite3
-*.log
-*.tmp
-/data/
-
-# ---- Secrets & local environment --------------------------------------------
-.env
-.env.*
-!.env.example
-*.pem.key
-*.p12
-*.pfx
-
-# ---- OS / IDE ---------------------------------------------------------------
-.DS_Store
-Thumbs.db
-desktop.ini
-.vscode/
-.idea/
-*.swp
-*~
+site/wasm/
 
 # Official test vectors, downloaded by scripts/fetch_vectors.py
 vectors-cache/
 
-# WebAssembly modules, built by scripts/build_wasm.py (and by the Pages workflow)
-site/wasm/
+# Local settings, keys and scratch
+.env
+.env.*
+*.pem.key
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/
