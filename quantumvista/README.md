@@ -22,7 +22,7 @@
 
 PyMatching 如果用 Stim 错误模型给出的权重（合并平行边），在多轮测量的模型上比我们的均匀权重更好：d = 3 时 0.0709 对 0.0852。
 
-另外在 Python 里：OpenQASM 2 读写、SABRE 路由的编译器（测试里每条编译后的线路都和原线路比较）、零噪声外推（外推方法事先固定）、H2 和 HeH+ 的 STO-3G 计算（和 PySCF 及教科书数值相差小于 5e-7 Ha）。
+另外在 Python 里：OpenQASM 2 读写、SABRE 路由的编译器（测试里每条编译后的线路都和原线路比较）、零噪声外推（外推方法事先固定）、STO-3G 下的 H2（和 PySCF、OpenFermion 的数值相差不到 1e-7 Ha）和 HeH+（和 Szabo、Ostlund 教科书的 −2.860662 Ha 相差 3.3e-6 Ha，书中只给到六位小数）。
 
 ```
 pip install "./quantumvista[server]"   # 安装时编译 C++ 库，需要 C++20 编译器
@@ -55,7 +55,7 @@ A quantum circuit simulator written in C++20 and driven from Python. Every engin
 
 PyMatching with weights from Stim's error model (parallel edges merged) decodes the repeated-measurement model better than our uniform weights: 0.0709 against 0.0852 at d = 3.
 
-Also in Python: OpenQASM 2 input and output, a compiler with SABRE routing (the tests compare every compiled circuit with the original), zero-noise extrapolation (the extrapolation is fixed before the run), and STO-3G calculations for H2 and HeH+ (within 5e-7 Ha of PySCF and textbook values).
+Also in Python: OpenQASM 2 input and output, a compiler with SABRE routing (the tests compare every compiled circuit with the original), zero-noise extrapolation (the extrapolation is fixed before the run), and STO-3G calculations for H2 (within 1e-7 Ha of PySCF and OpenFermion) and HeH+ (3.3e-6 Ha from the −2.860662 Ha in Szabo and Ostlund's textbook, which gives six decimals).
 
 ```
 pip install "./quantumvista[server]"   # compiles the C++ library during installation (needs a C++20 compiler)
