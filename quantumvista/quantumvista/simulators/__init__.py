@@ -1,4 +1,4 @@
-"""Python bindings of the native simulation engines (see docs/ENGINES.md for what each one computes)."""
+"""Python bindings of the native simulation engines (README.md says what each one computes)."""
 
 from .cpp_engine import (
     binomial_ci95,

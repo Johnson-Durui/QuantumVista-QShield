@@ -10,7 +10,6 @@ from quantumvista import (
     BACKEND_FLEET, CircuitDAG, GateOp, QuantumCircuit, QuantumPassManager, decompose_to_cx, from_qasm2,
     fuse_and_lower_1q_runs, get_backend, optimize_circuit, to_qasm2,
 )
-from quantumvista.cloud_api import build_fleet_topology_payload, inspect_compilation_pipeline
 from quantumvista.simulators.cpp_engine import run_statevector_cpp
 
 from numpy_reference import run_circuit
@@ -152,22 +151,9 @@ def test_depth_counts_parallel_layers():
     assert CircuitDAG.from_circuit(QuantumCircuit(4).h(0).h(1).h(2).h(3).cx(0, 1).cx(2, 3)).stats()["dag_depth"] == 2
 
 
-def test_inspection_agrees_with_the_compiler():
-    qasm = to_qasm2(random_circuit(4, 25, 7))
-    for level in (0, 3):
-        report = inspect_compilation_pipeline(qasm, "heavy-hex-12", level)
-        art = QuantumPassManager(get_backend("heavy-hex-12"), level).compile(from_qasm2(qasm))
-        assert report["compiled_qasm"] == art.compiled_qasm2
-        assert report["compiled"]["total_gates"] == art.compiled_stats["total_gates"]
-        assert report["routing"]["estimated_fidelity"] == pytest.approx(art.estimated_fidelity, abs=1e-5)
-        for before, after in zip(report["passes"], report["passes"][1:]):
-            assert before["gates_after"] == after["gates_before"]
-
-
 def test_devices_are_marked_as_simulated():
-    fleet = build_fleet_topology_payload()["backends"]
-    assert [b["backend_id"] for b in fleet] == ["grid-12", "heavy-hex-12", "all-to-all-10"]
-    assert all(b["simulated"] is True and "(simulated)" in b["title"] for b in fleet)
+    assert sorted(BACKEND_FLEET) == ["all-to-all-10", "grid-12", "heavy-hex-12"]
+    assert all("(simulated)" in get_backend(name).title for name in BACKEND_FLEET)
 
 
 # ---- OpenQASM 2 -------------------------------------------------------------------------------------

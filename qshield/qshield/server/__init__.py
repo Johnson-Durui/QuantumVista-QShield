@@ -1,4 +1,4 @@
-"""FastAPI HTTP/WebSocket Server for 量盾 QShield PQC Enterprise v2.0."""
+"""Local HTTP API (needs the "server" extra: pip install "./qshield[server]")."""
 
 from qshield.server.app import create_app
 

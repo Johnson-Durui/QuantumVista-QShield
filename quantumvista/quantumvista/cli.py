@@ -157,7 +157,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
         from .server import create_app
     except ImportError:
-        print('error: the server needs extra packages: pip install "quantumvista[server]"', file=sys.stderr)
+        print('error: the server needs extra packages: pip install "./quantumvista[server]"', file=sys.stderr)
         return 2
     app, token = create_app(args.host, args.port)
     shown = f"[{args.host.strip('[]')}]" if ":" in args.host else args.host

@@ -30,7 +30,7 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 HOW_TO_BUILD = (
     "Build it from source with `python cpp_core/build_native.py` in the quantumvista folder "
     "(needs a C++20 compiler: MSVC 2022, GCC 11+ or Clang 14+), then install the package again "
-    "(`pip install .`) or point QUANTUMVISTA_LIB at the built file."
+    "(`pip install ./quantumvista` in the root folder) or point QUANTUMVISTA_LIB at the built file."
 )
 
 # Return codes shared by all engines (cpp_core/qv_common.h, cpp_core/shor_ecdlp.cpp).
