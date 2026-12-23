@@ -19,6 +19,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 INV_SQRT2 = 1.0 / math.sqrt(2.0)
 
 
+MAX_CIRCUIT_QUBITS = 2048  # the stabilizer engine's limit; every engine checks its own, lower limit
+
+
 @dataclass(frozen=True)
 class GateOp:
     """One gate: base name, target qubits, control qubits, parameters. `label` is the name for display."""
@@ -88,8 +91,8 @@ class QuantumCircuit:
     """A list of gates on 1 to 24 qubits. Methods can be chained: QuantumCircuit(2).h(0).cx(0, 1)."""
 
     def __init__(self, num_qubits: int, name: str = "circuit") -> None:
-        if num_qubits < 1 or num_qubits > 24:
-            raise ValueError("num_qubits must be between 1 and 24 for statevector simulation.")
+        if not 1 <= num_qubits <= MAX_CIRCUIT_QUBITS:
+            raise ValueError(f"a circuit has 1 to {MAX_CIRCUIT_QUBITS} qubits (each engine has its own, lower limit)")
         self.num_qubits = num_qubits
         self.name = name
         self.ops: List[GateOp] = []
@@ -451,6 +454,8 @@ class StatevectorSimulator:
         circuit: QuantumCircuit,
         initial_state: Optional[Sequence[complex]] = None,
     ) -> SimulationResult:
+        if circuit.num_qubits > 24:
+            raise ValueError("the state-vector simulators take at most 24 qubits")
         dim = 1 << circuit.num_qubits
         if initial_state is not None:
             if len(initial_state) != dim:

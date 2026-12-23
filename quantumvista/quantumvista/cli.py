@@ -3,6 +3,7 @@
   doctor                 check the native library with computations of known result
   run circuit.qasm       simulate an OpenQASM 2 circuit and print the counts
   compile circuit.qasm   compile it for a simulated device and print the new circuit
+  serve                  start the local JSON API on 127.0.0.1 (needs the "server" extra)
 """
 
 from __future__ import annotations
@@ -123,6 +124,28 @@ def _cmd_compile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    loopback = {"127.0.0.1", "localhost", "::1", "[::1]"}
+    if args.host not in loopback and not args.allow_remote:
+        print(f"error: refusing to listen on {args.host}: other machines could reach the API. "
+              "Add --allow-remote if you mean it.", file=sys.stderr)
+        return 2
+    try:
+        import uvicorn
+
+        from .server import create_app
+    except ImportError:
+        print('error: the server needs extra packages: pip install "quantumvista[server]"', file=sys.stderr)
+        return 2
+    app, token = create_app(args.host, args.port)
+    shown = f"[{args.host.strip('[]')}]" if ":" in args.host else args.host
+    print(f"QuantumVista API on http://{shown}:{args.port}/  (Ctrl+C stops it)")
+    print(f"token for POST requests (header x-quantumvista-token): {token}")
+    print(f"page with the token: http://{shown}:{args.port}/#token={token}")
+    uvicorn.run(app, host=args.host.strip("[]"), port=args.port, log_level="warning")
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="quantumvista", description="Quantum circuit simulators and compiler.")
     parser.add_argument("--version", action="version", version=f"quantumvista {__version__}")
@@ -143,6 +166,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--device", choices=sorted(BACKEND_FLEET), default=DEFAULT_BACKEND)
     p.add_argument("--level", type=int, choices=(0, 1, 2, 3), default=3)
     p.set_defaults(func=_cmd_compile)
+
+    p = sub.add_parser("serve", help="start the local JSON API (needs the server extra)")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--allow-remote", action="store_true", help="allow an address other machines can reach")
+    p.set_defaults(func=_cmd_serve)
 
     args = parser.parse_args(argv)
     try:

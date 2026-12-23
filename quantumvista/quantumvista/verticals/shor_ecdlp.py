@@ -60,24 +60,35 @@ def multiply_point(p: int, a: int, b: int, point: Tuple[int, int], k: int) -> Op
     return None if x.value < 0 else (x.value, y.value)
 
 
-def run_shor_ecdlp(p: int = 13, a: int = 0, b: int = 7, g: Tuple[int, int] = (11, 5), secret_d: int = 5,
-                   register_bits: int = 4, runs: int = 20, seed: int = 2026) -> Dict[str, Any]:
-    """Build Q = d G, simulate the algorithm on (G, Q) with two registers of `register_bits` (1 to 9) qubits.
+def run_shor_ecdlp(p: int = 13, a: int = 0, b: int = 7, g: Optional[Tuple[int, int]] = (11, 5),
+                   secret_d: Optional[int] = 5, register_bits: int = 4, runs: int = 20, seed: int = 2026,
+                   public_key: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
+    """Simulate the algorithm on (G, Q) with two registers of `register_bits` (1 to 9) qubits.
 
-    `probability_map[j1][j2]` is the exact distribution. `sampled_runs` draws `runs` readings from it and says
+    Give either `secret_d` (then Q = d G) or `public_key` Q (then secret_d must be None). Without `g` the first
+    point of largest order is used. `probability_map[j1][j2]` is the exact distribution, `recovered_d` the d
+    that the most likely readings give. `sampled_runs` draws `runs` readings from the distribution and says
     for each which d the two methods return (None: no candidate passed the check d G = Q).
     """
-    p, a, b, d, m = int(p), int(a), int(b), int(secret_d), int(register_bits)
+    p, a, b, m = int(p), int(a), int(b), int(register_bits)
+    if g is None:
+        g = max(curve_points(p, a, b), key=lambda pt: point_order(p, a, b, pt))
     gx, gy = (int(v) for v in g)
     if not 1 <= m <= 9:
         raise ValueError("register_bits must be 1 to 9")
     if not 0 <= int(runs) <= 1000:
         raise ValueError("runs must be 0 to 1000")
     r = point_order(p, a, b, (gx, gy))
-    if not 1 <= d < r:
-        raise ValueError(f"the secret must be 1 to {r - 1}: the point ({gx}, {gy}) has order {r}")
-    q = multiply_point(p, a, b, (gx, gy), d)
-    assert q is not None  # 0 < d < r
+    if (secret_d is None) == (public_key is None):
+        raise ValueError("give either secret_d or public_key")
+    if public_key is not None:
+        d, q = None, (int(public_key[0]), int(public_key[1]))
+    else:
+        d = int(secret_d)
+        if not 1 <= d < r:
+            raise ValueError(f"the secret must be 1 to {r - 1}: the point ({gx}, {gy}) has order {r}")
+        q = multiply_point(p, a, b, (gx, gy), d)
+        assert q is not None  # 0 < d < r
     lib, size = _native(), 1 << m
     t0 = time.perf_counter()
     prob = np.zeros((size, size), dtype=np.float64)
@@ -100,6 +111,7 @@ def run_shor_ecdlp(p: int = 13, a: int = 0, b: int = 7, g: Tuple[int, int] = (11
                 "d_up_to_nine_candidates": recover(j1, j2, 1)}
 
     flat = prob.reshape(-1)
+    top = [reading(k) for k in np.argsort(-flat, kind="stable")[:12]]
     drawn = np.random.default_rng(seed).choice(flat.size, size=int(runs), p=flat / flat.sum())
     points = curve_points(p, a, b)
     return {
@@ -112,7 +124,8 @@ def run_shor_ecdlp(p: int = 13, a: int = 0, b: int = 7, g: Tuple[int, int] = (11
         "success_probability_one_rounding": float(single.value),
         "success_probability_up_to_nine_candidates": float(nine.value),
         "probability_sum": float(flat.sum()),
-        "top_readings": [reading(k) for k in np.argsort(-flat, kind="stable")[:12]],
+        "recovered_d": next((t["d_up_to_nine_candidates"] for t in top if t["d_up_to_nine_candidates"] is not None), None),
+        "top_readings": top,
         "sampled_runs": [reading(k) for k in drawn],
         "probability_map": prob.tolist(),
         "elapsed_ms": round(elapsed_ms, 3),

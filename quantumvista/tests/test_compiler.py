@@ -207,7 +207,7 @@ def test_gate_definitions_registers_and_broadcast():
     "qreg q[2]; creg c[2]; if (c==1) x q[0];",
     "qreg q[2]; gate g a { g a; } g q[0];",
     "qreg q[2]; opaque g a; g q[0];",
-    "qreg q[25]; h q[24];",
+    "qreg q[2049]; h q[0];",
     "qreg a[2]; qreg b[3]; cx a, b;",
 ])
 def test_programs_that_cannot_run_are_refused(program):
