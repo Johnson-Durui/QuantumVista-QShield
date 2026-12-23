@@ -40,6 +40,22 @@ def _passphrase(args, confirm: bool = False) -> str:
     return first
 
 
+def _key_id(store, name: str) -> str:
+    """A key may be named by its id or, when only one key carries it, by its label."""
+    records = store.list()
+    if any(r.id == name for r in records):
+        return name
+    found = [r.id for r in records if r.label == name]
+    if len(found) == 1:
+        return found[0]
+    raise SystemExit(f"{len(found)} keys are labelled {name!r}; use the id" if found else f"no key {name!r}; `qshield keys` lists them")
+
+
+def _key_line(rec) -> str:
+    revoked = "  revoked" if rec.revoked else ""
+    return f"{rec.id}  {rec.algorithm:<22} {rec.label:<16} {len(rec.public_key):>5} B public key, fingerprint {rec.public_json()['fingerprint']}{revoked}"
+
+
 def _library_or_exit():
     from .native import NativeCoreUnavailable, info
     try:
@@ -57,10 +73,18 @@ def cmd_doctor(args) -> int:
     quick = {"hash", "hmac", "aes_gcm", "x25519", "mlkem.keygen", "mlkem.encaps", "mlkem.decaps", "mldsa.keygen",
              "mldsa.verify", "slhdsa.keygen", "ecdsa.verify_der", "bip340.verify", "p2mr.output"}
     rep = run_pack("core", ops=quick, per_group=1)
-    status = "ok" if rep.failed == 0 and rep.passed > 0 else "FAILED"
-    _out({"qshield": __version__, "library": lib, "official_vectors_quick_check": {
-        "cases": len(rep.results), "passed": rep.passed, "failed": rep.failed, "skipped": rep.skipped}, "status": status})
-    return 0 if status == "ok" else 1
+    ok = rep.failed == 0 and rep.passed > 0
+    if args.json:
+        _out({"qshield": __version__, "library": lib, "official_vectors_quick_check": {
+            "cases": len(rep.results), "passed": rep.passed, "failed": rep.failed, "skipped": rep.skipped},
+            "status": "ok" if ok else "FAILED"})
+        return 0 if ok else 1
+    extras = ", ".join(name for name in ("avx2", "openmp") if lib.get(name)) or "portable"
+    print(f"QShield {__version__}, Python {sys.version.split()[0]}")
+    print(f"native library {lib['version']} ({lib['compiler']}, {extras}): {lib['path']}")
+    print(f"{'ok' if ok else 'FAILED'}: {rep.passed} of {len(rep.results)} official test vectors, one or more of every kind. "
+          "`qshield conformance` runs them all.")
+    return 0 if ok else 1
 
 
 def cmd_conformance(args) -> int:
@@ -94,20 +118,26 @@ def cmd_keygen(args) -> int:
     _library_or_exit()
     from .keystore import KeyStore
     rec = KeyStore().create(args.label or args.algorithm, args.algorithm, _passphrase(args, confirm=True))
-    _out(rec.public_json())
+    _out(rec.public_json()) if args.json else print(_key_line(rec))
     return 0
 
 
 def cmd_keys(args) -> int:
     from .keystore import KeyStore
-    _out([r.public_json() for r in KeyStore().list()])
+    records = KeyStore().list()
+    if args.json:
+        _out([r.public_json() for r in records])
+    else:
+        print("\n".join(map(_key_line, records)) or "no keys yet; make one with `qshield keygen`")
     return 0
 
 
 def cmd_sign(args) -> int:
     _library_or_exit()
     from .keystore import KeyStore
-    sig = KeyStore().sign(args.key, _passphrase(args), Path(args.file).read_bytes(), args.context.encode("utf-8"))
+    ks = KeyStore()
+    key = _key_id(ks, args.key)
+    sig = ks.sign(key, _passphrase(args), Path(args.file).read_bytes(), args.context.encode("utf-8"))
     out = Path(args.out or (args.file + ".sig"))
     out.write_bytes(sig)
     print(f"wrote {out} ({len(sig)} bytes)")
@@ -118,7 +148,7 @@ def cmd_verify(args) -> int:
     _library_or_exit()
     from .keystore import KeyStore
     ks = KeyStore()
-    rec = ks.get(args.key)
+    rec = ks.get(_key_id(ks, args.key))
     ok = ks.verify(rec.algorithm, rec.public_key, Path(args.file).read_bytes(), Path(args.signature).read_bytes(),
                    args.context.encode("utf-8"))
     note = f" (key revoked on {rec.revoked['at']}: {rec.revoked['reason']})" if rec.revoked and ok else ""
@@ -130,8 +160,10 @@ def cmd_encrypt(args) -> int:
     _library_or_exit()
     from .keystore import KeyStore
     aad = args.aad.encode("utf-8")
-    env = KeyStore().encrypt(args.key, Path(args.file).read_bytes(), aad)
-    doc = {"format": "QSENV1", "key": args.key, "aad": base64.b64encode(aad).decode(),
+    ks = KeyStore()
+    key = _key_id(ks, args.key)
+    env = ks.encrypt(key, Path(args.file).read_bytes(), aad)
+    doc = {"format": "QSENV1", "key": key, "aad": base64.b64encode(aad).decode(),
            **{k: base64.b64encode(getattr(env, k)).decode() for k in
               ("ephemeral_public_key", "mlkem_ciphertext", "nonce", "tag", "ciphertext")}}
     out = Path(args.out or (args.file + ".qsenv"))
@@ -147,8 +179,10 @@ def cmd_decrypt(args) -> int:
     doc = json.loads(Path(args.file).read_text(encoding="utf-8"))
     env = crypto.Envelope(*(base64.b64decode(doc[k]) for k in
                             ("ephemeral_public_key", "mlkem_ciphertext", "nonce", "tag", "ciphertext")))
+    ks = KeyStore()
+    key = _key_id(ks, args.key)
     try:
-        pt = KeyStore().decrypt(args.key, _passphrase(args), env, base64.b64decode(doc.get("aad", "")))
+        pt = ks.decrypt(key, _passphrase(args), env, base64.b64decode(doc.get("aad", "")))
     except crypto.AuthenticationFailed:
         print("refused: the envelope was changed, or it was made for another key", file=sys.stderr)
         return 1
@@ -226,7 +260,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--version", action="version", version=f"qshield {__version__}")
     sub = ap.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("doctor", help="check the native library with a quick set of official vectors").set_defaults(fn=cmd_doctor)
+    p = sub.add_parser("doctor", help="check the native library with a quick set of official vectors")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_doctor)
 
     p = sub.add_parser("conformance", help="run the official test vectors")
     p.add_argument("--pack", default="core", help="'core' (included), or the path of a full pack (scripts/fetch_vectors.py)")
@@ -243,32 +279,35 @@ def build_parser() -> argparse.ArgumentParser:
     p = with_pass(sub.add_parser("keygen", help="create a key"))
     p.add_argument("--algorithm", default="ML-DSA-65")
     p.add_argument("--label", default="")
+    p.add_argument("--json", action="store_true", help="print the whole public key as JSON")
     p.set_defaults(fn=cmd_keygen)
-    sub.add_parser("keys", help="list keys").set_defaults(fn=cmd_keys)
+    p = sub.add_parser("keys", help="list keys")
+    p.add_argument("--json", action="store_true", help="print the whole public keys as JSON")
+    p.set_defaults(fn=cmd_keys)
 
     p = with_pass(sub.add_parser("sign", help="sign a file"))
-    p.add_argument("--key", required=True)
+    p.add_argument("--key", required=True, help="id or label of the key")
     p.add_argument("--context", default="")
     p.add_argument("--out")
     p.add_argument("file")
     p.set_defaults(fn=cmd_sign)
 
     p = sub.add_parser("verify", help="verify a signature")
-    p.add_argument("--key", required=True)
+    p.add_argument("--key", required=True, help="id or label of the key")
     p.add_argument("--context", default="")
     p.add_argument("--signature", required=True)
     p.add_argument("file")
     p.set_defaults(fn=cmd_verify)
 
     p = sub.add_parser("encrypt", help="encrypt a file to a QSENV1 key")
-    p.add_argument("--key", required=True)
+    p.add_argument("--key", required=True, help="id or label of the key")
     p.add_argument("--aad", default="")
     p.add_argument("--out")
     p.add_argument("file")
     p.set_defaults(fn=cmd_encrypt)
 
     p = with_pass(sub.add_parser("decrypt", help="decrypt a .qsenv file"))
-    p.add_argument("--key", required=True)
+    p.add_argument("--key", required=True, help="id or label of the key")
     p.add_argument("--out")
     p.add_argument("file")
     p.set_defaults(fn=cmd_decrypt)
