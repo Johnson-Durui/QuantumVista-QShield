@@ -41,8 +41,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---- the two plates */
 .duo { display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr); }
 .half > header { display: flex; align-items: flex-end; gap: 22px; height: 146px; padding-bottom: 18px; }
-.big { font: 900 124px/.94 var(--display); margin: 0; letter-spacing: -.02em; }
-.lead { margin: 0; font-size: 23px; line-height: 1.45; padding-bottom: 4px; }
+.big { font: 900 clamp(92px, 10vw, 124px)/.94 var(--display); margin: 0; letter-spacing: -.02em; }
+.lead { margin: 0; font-size: clamp(18px, 1.95vw, 23px); line-height: 1.45; padding-bottom: 4px; }
 .and { margin: 0; align-self: start; height: 146px; padding-bottom: 24px; display: flex; align-items: flex-end; justify-content: center; font: 400 24px/1 var(--display); color: var(--ink-3); }
 
 .plate { position: relative; aspect-ratio: 1; background: var(--film); box-shadow: 0 0 0 1px var(--film-edge); border-radius: 2px; user-select: none; -webkit-user-select: none; }
@@ -126,9 +126,9 @@ sup { font-size: .72em; line-height: 0; }
 .developing .says > div::after { background: none; }
 
 :lang(en) .says > div { grid-template-columns: 4.6em minmax(0, 1fr) 20px; }
-:lang(en) .big { font-size: 76px; letter-spacing: -.035em; }
+:lang(en) .big { font-size: clamp(56px, 6vw, 76px); letter-spacing: -.035em; }
 :lang(en) .half > header { gap: 18px; }
-:lang(en) .lead { font-size: 19px; line-height: 1.4; }
+:lang(en) .lead { font-size: clamp(16px, 1.55vw, 19px); line-height: 1.4; }
 :lang(en) .and { font-size: 20px; }
 .count { flex-wrap: wrap; row-gap: 2px; }
 .count small { flex-basis: 100%; color: var(--ink-3); font-size: 15px; }

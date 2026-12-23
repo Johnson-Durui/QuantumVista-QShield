@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- The picture at the top of the README. Every grain is a run drawn from the exact distribution
+     that the C++ simulator computes. From left to right the error grows from 0 to 13 steps (of 31),
+     evenly in the chance that one run gives the key: 87 % at the left edge, 3 % at the right.
+     Make it again: python scripts/build_wasm.py, then serve the repository's root folder
+     (python -m http.server) and photograph /docs/images/hero.html?lang=en&theme=dark
+     at 1200 x 760 and twice the resolution. -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>矛与盾</title>
+<link rel="stylesheet" href="../../site/css/style.css">
+<style>
+  body { width: 1200px; height: 760px; overflow: hidden; }
+  header { height: 190px; padding: 0 40px; display: flex; align-items: center; justify-content: space-between; }
+  h1 { margin: 0; font: 900 118px/1 var(--display); letter-spacing: -.02em; white-space: nowrap; }
+  header p { margin: 0; font-size: 31px; line-height: 1.55; white-space: nowrap; }
+  :lang(en) header { flex-direction: column; justify-content: center; align-items: flex-start; }
+  :lang(en) h1 { font-size: 84px; letter-spacing: -.035em; line-height: 1; margin-bottom: 12px; }
+  :lang(en) header p { font-size: 28px; line-height: 1.35; }
+  #plate { position: relative; width: 1200px; height: 570px; }
+  canvas, svg { position: absolute; inset: 0; width: 1200px; height: 570px; }
+  svg { overflow: hidden; }
+  .line { stroke: var(--red); stroke-width: 2.5; }
+  .leg { stroke: var(--red); stroke-width: 2.5; stroke-dasharray: 8 6; fill: none; }
+  .ring { fill: none; stroke: var(--red); stroke-width: 2.5; }
+  svg text { fill: var(--red); font: 700 30px var(--sans); paint-order: stroke; stroke: rgb(var(--film-rgb)); stroke-width: 9px; stroke-linejoin: round; }
+</style>
+<header><h1></h1><p></p></header>
+<div id="plate"><canvas></canvas><svg viewBox="0 0 1200 570"></svg></div>
+<script type="module">
+import { loadWasm } from '../../site/js/wasm.mjs';
+import { Spear } from '../../site/js/spear.mjs';
+import { mulberry, toPlate } from '../../site/js/pattern.mjs';
+
+const q = new URLSearchParams(location.search), en = q.get('lang') === 'en';
+if (q.get('theme')) document.documentElement.dataset.theme = q.get('theme');
+document.documentElement.lang = en ? 'en' : 'zh-CN';
+document.querySelector('h1').textContent = en ? 'Spear and Shield' : '矛与盾';
+document.querySelector('p').innerHTML = en
+  ? 'Old locks hide a straight line, and a quantum computer sees it at a glance.<br>New locks nudge every point off the line, and it is gone.'
+  : '旧锁里藏着一条直线，量子计算机一眼就能看见。<br>新锁把每个点都推歪了一点，线就找不回来了。';
+
+const W = 1200, H = 570, SCALE = 2, D = 12, KMAX = 13, m = 7, M = 1 << m;
+const cell = +(q.get('cell') ?? 5.8), cx = +(q.get('cx') ?? 470), cy = +(q.get('cy') ?? 292); // where the reading (0, 0) lies
+const spear = new Spear(await loadWasm(await (await fetch('../../site/wasm/spear.wasm')).arrayBuffer()));
+const c = spear.curve(43, 0, 7), Q = spear.mul(c, c.G, D);
+const runsAt = Array.from({ length: KMAX + 1 }, (_, k) => spear.distribution(c, Q, m, k, 7).prob);
+const plates = runsAt.map((p) => toPlate(p, M)), luck = runsAt.map((p) => spear.success(c, Q, m, c.r, p).single);
+
+// The chance of success falls evenly from left to right; between two whole errors the runs are mixed.
+const from = +(q.get('from') ?? 0.44), to = +(q.get('to') ?? 0.86);
+const noise = (x) => {
+  const t = Math.min(1, Math.max(0, (x / W - from) / (to - from))), s = t * t * (3 - 2 * t), want = luck[0] * (1 - s) + luck[KMAX] * s;
+  let k = 0; while (k < KMAX - 1 && luck[k + 1] > want) k++;
+  return [k, Math.min(1, Math.max(0, (luck[k] - want) / (luck[k] - luck[k + 1])))];
+};
+const mod = (a) => ((a % M) + M) % M;
+const cols = Math.ceil(W / cell) + 4, rows = Math.ceil(H / cell) + 4, c0 = Math.floor(-cx / cell) - 2, r0 = Math.floor(-cy / cell) - 2;
+const cum = new Float64Array(cols * rows); let sum = 0;
+const mix = Array.from({ length: cols }, (_, k) => noise(cx + (c0 + k) * cell));
+for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) {
+  const [n, f] = mix[k], i = mod(r0 + r + M / 2) * M + mod(c0 + k + M / 2);
+  cum[r * cols + k] = sum += (1 - f) * plates[n][i] + f * plates[n + 1][i];
+}
+const rnd = mulberry(5), runs = Math.round(+(q.get('runs') ?? 1.0e5) * (W * H) / (560 * 560));
+const S = 560 * SCALE, R = S * 0.00108 * +(q.get('grain') ?? 1.15), alpha = 0.6, SIGMA = 0.5;
+const cv = document.querySelector('canvas'); cv.width = W * SCALE; cv.height = H * SCALE;
+const g = cv.getContext('2d', { alpha: false }), T = new Float32Array(cv.width * cv.height).fill(1);
+for (let i = 0; i < runs; i++) {
+  const want = rnd() * sum; let lo = 0, hi = cum.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < want) lo = mid + 1; else hi = mid; }
+  const a = 2 * Math.PI * rnd(), b = SIGMA * Math.sqrt(-2 * Math.log(1 - rnd()));
+  const X = (cx + (c0 + lo % cols + b * Math.cos(a)) * cell) * SCALE, Y = (cy + (r0 + Math.floor(lo / cols) + b * Math.sin(a)) * cell) * SCALE;
+  for (let py = Math.max(0, Math.floor(Y - R - 1)); py <= Math.min(cv.height - 1, Math.ceil(Y + R)); py++)
+    for (let px = Math.max(0, Math.floor(X - R - 1)); px <= Math.min(cv.width - 1, Math.ceil(X + R)); px++) {
+      const d = R + 0.5 - Math.hypot(px + 0.5 - X, py + 0.5 - Y);
+      if (d > 0) T[py * cv.width + px] *= 1 - alpha * Math.min(1, d);
+    }
+}
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim().split(/\s+/).map(Number);
+const paper = css('--film-rgb'), ink = css('--ink-rgb'), img = g.createImageData(cv.width, cv.height);
+for (let i = 0; i < T.length; i++) { for (let k = 0; k < 3; k++) img.data[4 * i + k] = paper[k] * T[i] + ink[k] * (1 - T[i]); img.data[4 * i + 3] = 255; }
+g.putImageData(img, 0, 0);
+
+// the reader's pencil: 3 steps right, 5 steps up, and 3 x 12 = 36 = 31 + 5 gives the key 12
+const step = (M / c.r) * cell, at = (n) => [cx + 3 * n * step, cy - 5 * n * step];
+const [x1, y1] = at(-2.6), [x2, y2] = at(2.6), [sx, sy] = at(1);
+document.querySelector('svg').innerHTML = `<path class="line" d="M${x1} ${y1}L${x2} ${y2}"/>
+  <path class="leg" d="M${cx + 12} ${cy}H${sx}V${sy + 18}"/><circle class="ring" cx="${sx}" cy="${sy}" r="17"/>
+  <text x="${(cx + sx) / 2 + 4}" y="${cy + 36}" text-anchor="middle">3</text><text x="${sx + 14}" y="${(cy + sy) / 2 + 12}">5</text>
+  <text x="${cx - 34}" y="${cy + 11}" text-anchor="end">${en ? '3 right, 5 up: the key is 12' : '右 3，上 5：钥匙是 12'}</text>`;
+document.documentElement.dataset.ready = '1';
+</script>
+</html>
