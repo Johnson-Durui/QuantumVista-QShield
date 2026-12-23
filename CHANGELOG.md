@@ -1,70 +1,83 @@
-# Changelog / 版本变更记录
+# 更新记录
 
-All notable changes to this portfolio are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and both products adhere to [Semantic Versioning](https://semver.org/).
+[English below](#changes)
 
-| Product | Current | Native C++20 engines |
-| :--- | :---: | :---: |
-| QuantumVista Studio (`quantumvista/`) | **`9.0.0`** | **26** |
-| QShield PQC Enterprise (`qshield/`) | **`2.0.0`** | **7** (zero-dependency) |
-| **Portfolio total** | — | **33** C++20 AVX2/OpenMP engines |
+## 10.0.0（2026-12-23）
 
----
+QuantumVista 10.0.0，QShield 3.0.0。仓库改叫“矛与盾”，只留下讲得清、核对得了的部分，围着一件事重写：旧密码里藏着一条直线，新密码怎样让它消失。
 
-## [Portfolio 2026.12] — 2026-12-09
+**新的**
 
-### QuantumVista Studio `v9.0.0` — Quantum Cryptanalysis & Bitcoin FTQC Lab (26 C++20 engines)
+- 一个网页：转动私钥看底片，用尺子读出私钥，把每个点推歪，当场验算 2,051 道官方考题，改掉签名里的一个比特。计算都在浏览器里完成。
+- 19,862 道官方考题（NIST ACVP、Wycheproof、比特币提案），固定版本，核对 SHA-256，CI 每次全部重跑。结果写进 `docs/VERIFICATION.md`，数字对不上就不通过。
+- QShield 补齐了 FIPS 203、204、205：私钥检查、上下文、预哈希、外部 μ、SLH-DSA 的全部十二个参数集、SHA-2，以及长度不是整字节的消息。
+- BIP-360 的 P2MR 地址和花费检查，按现行草案实现。
+- QuantumVista 重写了 Shor 引擎：只输入公钥，精确算出每种读数的概率，同时报告两种成功率。`quantumvista shor` 在终端里画出底片。
+- 模拟器的每个引擎都和独立的工具对过数，脚本是 `quantumvista/tests/reference/run_reference.py`。
+- C++ 代码能用 MSVC、GCC、Clang 编译，也能编译成 WebAssembly。`pip install` 时自动编译，发布页另有现成的 wheel。
 
-#### Added
-- **26th C++20 engine `cpp_core/shor_ecdlp_grover_engine.cpp`** (`/W4 /WX /O2 /arch:AVX2 /openmp /std:c++20 /utf-8`, zero warnings):
-  - `qv_shor_ecdlp_statevector` — exact statevector simulation of **Shor's elliptic-curve discrete logarithm** over prime-field curves $y^2 \equiv x^3 + ax + b \pmod p$ (incl. the `secp256k1` family $y^2 \equiv x^3 + 7$): affine group law over $\mathbb{F}_p$ with point at infinity, uniform superposition over $(x_1,x_2) \in [0,2^m)^2$, oracle $|x_1,x_2\rangle|x_2 G - x_1 Q\rangle$ (receiving only public key $Q$), **exact 2D inverse QFT**, optional depolarizing / phase noise, peak extraction, modular ridge solving $j_1 + d \cdot j_2 \equiv 0 \pmod r$ with rounding for $r \nmid 2^m$, and deterministic verification $d_{\text{rec}}G = Q$.
-  - `qv_grover_pow_preimage` — exact $n$-qubit ($4 \le n \le 16$) Grover amplitude amplification with an ARX avalanche micro-hash oracle modelling Bitcoin `SHA256d` proof-of-work and `HASH160` pre-image search; full $P(k)$ trajectory and winning nonces.
-  - `qv_ftqc_bitcoin_resource_estimate` — literature-anchored FTQC resource & runtime model across `surface_2d`, `xzzx_biased`, `litinski_active_volume`, `ibm_gross_qldpc` for 256-bit `secp256k1` vs Bitcoin's 600 s mempool and 3600 s congestion windows, plus RSA-2048/4096, Grover SHA-256d/HASH160, ML-KEM-768, ML-DSA-65, SLH-DSA-128s.
-- `quantumvista/verticals/shor_ecdlp_bitcoin.py` and 4 public endpoints: `GET /api/v1/cryptanalysis/presets`, `POST /api/v1/cryptanalysis/ecdlp-shor`, `POST /api/v1/cryptanalysis/grover-pow`, `POST /api/v1/cryptanalysis/ftqc-bitcoin-resources`.
-- New React workspace **「量子破译与比特币 FTQC」** (`cryptanalysis`): finite-field curve lattice, $2^m \times 2^m$ inverse-QFT interference heatmap, private-key recovery card, Grover oscillation curve, 4-architecture FTQC vs 600 s / 3600 s chart and cryptographic threat matrix.
-- `examples/14_quantum_bitcoin_ecdlp_shor_and_grover_pow.py` and `tests/test_v90_bitcoin_ecdlp_shor_grover.py`.
+**改正的**
 
-#### Changed
-- Version `8.0.0` → `9.0.0`; `quantumvista doctor` verifies **`26/26`** C++20 engines.
+- 9.x 说 BIP-360 是带抗量子签名的 P2QRH。现行草案叫 P2MR，不含任何抗量子签名。施诺尔加 ML-DSA 的双重签名是本项目自己的实验，现在就这样写。
+- 找不到 C++ 库时，9.x 会悄悄用假的密码运算顶替。现在一律报错。
+- 含噪模拟器把受控门和三比特门算错了：没有噪声时，Toffoli 门的保真度只有 0.56。
+- 误差缓解“10.88 倍”的说法不成立：外推方法是看着正确答案挑的。现在方法事先定好，结果是多少就写多少。
+- MPS 引擎的纠缠熵最多错一个比特，Lanczos 引擎会把没收敛的结果当成答案。两处都已重写。
+- ECDSA 签名转换成 DER 格式时可能写出缓冲区之外，已修复。
 
-### QShield PQC Enterprise `v2.0.0` — Bitcoin Post-Quantum Lab (7 zero-dependency C++20 engines)
+**拿掉的**
 
-#### Added
-- **7th zero-dependency C++20 engine `cpp_core/bitcoin_secp256k1_pqc_engine.cpp`** (no OpenSSL / libsecp256k1):
-  - FIPS 180-4 **SHA-256 / `SHA256d`** and ISO/IEC 10118-3 **RIPEMD-160 / `HASH160`**.
-  - Full 256-bit **`secp256k1`** (4×64-bit limbs): field & scalar arithmetic, Jacobian point ops, compressed / uncompressed / x-only keys.
-  - **RFC 6979 deterministic ECDSA** (low-S, compact 64-byte) and **BIP-340 Schnorr** (tagged hashes, official vectors).
-  - **BIP-360 / `P2QRH` hybrid witness**: BIP-340 Schnorr + FIPS 204 `ML-DSA-44/65` or FIPS 205 `SLH-DSA-SHAKE-128s/128f`, bound to the UTXO sighash via a FIPS 202 `SHA3-256` commitment; any 1-bit tamper in classical sig, PQC sig or sighash is rejected natively.
-  - Native KAT self-test `qs_bitcoin_secp256k1_kat_selftest` and OpenMP batch benchmark.
-- Python package `qshield/bitcoin/`: Base58Check, BIP-173 Bech32, BIP-350 Bech32m, `P2QRH` witness-weight calculator, UTXO exposure auditor, Poisson 600 s mempool RBF sniping simulator.
-- Endpoints: `GET /api/v1/bitcoin/status`, `POST /api/v1/bitcoin/keygen-addresses`, `POST /api/v1/bitcoin/audit-utxos`, `POST /api/v1/bitcoin/hybrid-migrate`.
-- New React workspace **「比特币抗量子实验室」** (`bitcoin`): address-format exposure matrix, UTXO portfolio audit + mempool sniping curve, hybrid migration signing with 1-bit tamper interception and SegWit vByte / 4 MWU block-capacity chart.
-- `examples/05_bitcoin_quantum_audit_and_pqc_migration.py` and `tests/test_bitcoin_secp256k1_pqc.py`.
+- 编造的或核对不了的结果：合规评分、量子威胁表、TLS 对比表、比特币“资产组合”、资源估算器、氢化锂引擎、猫码和 GKP 曲线等。
+- 从来没有核对过的模块：玻色采样、Hubbard 模型、时间晶体、里德堡原子、晶格手术、QKD、脉冲模拟、HHL、QSVT、金融和物流求解器、OpenQASM 3 等。
+- 两个 React 控制台、Docker 文件、启动脚本，提交在仓库里的 DLL。
+- 旧代码和旧文档都还在 [v9.0.0](https://github.com/Johnson-Durui/QuantumVista-QShield/tree/v9.0.0)。
 
-#### Changed
-- Version `1.0.0` → `2.0.0`; `qshield doctor` verifies **`7/7`** C++20 engines and the expanded KAT suite.
+**改名的**
 
-### Portfolio / Open-Source Governance
+- `01-quantum-cloud-platform/` 改成 `quantumvista/`，`02-pqc-security-platform/` 改成 `qshield/`。
 
-#### Added
-- Root `LICENSE` (MIT), `SECURITY.md` (responsible disclosure + defensive quantum-cryptanalysis ethics statement), `CONTRIBUTING.md`, `CITATION.cff` (CFF 1.2.0), `CHANGELOG.md`, `.gitignore`.
-- `.github/workflows/ci.yml` — Windows MSVC `/W4 /WX` 33-engine audit, Python 3.11 pytest for both products, Node 20 TypeScript + Vite builds, GitHub pre-flight audit; issue & PR templates.
-- `launch_flagship.py` — `--check`, `--quantumvista`, `--qshield`, `--both` launcher for `:8765` / `:8788`.
-- Technical whitepaper [`docs/BITCOIN_QUANTUM_CRYPTANALYSIS_AND_PQC_MIGRATION.md`](docs/BITCOIN_QUANTUM_CRYPTANALYSIS_AND_PQC_MIGRATION.md).
-- `scripts/github_preflight_audit.py` (secrets, tracked caches, OSS files, AST, Markdown links) and SVG figure `docs/figures/bitcoin_quantum_pqc_dashboard.svg`.
-- Bilingual flagship READMEs: [`README.md`](README.md) (中文) and [`README_EN.md`](README_EN.md) (English).
+## 9.0.0（2026-12-09）和更早
 
-#### Changed
-- `scripts/verify_portfolio_links_and_versions.py` — `9.0.0` / `2.0.0` parity, `26 + 7 = 33` engine parity, `README_EN.md` link checks.
-- `scripts/audit_portfolio_strict.py` — 33-engine audit → `docs/AUDIT_REPORT_33_ENGINES.json`.
-- `scripts/verify_all.ps1` — adds QuantumVista Example 14, QShield Example 05 and the GitHub pre-flight stage.
-- Root `docker-compose.yml` — `quantumvista-studio-v9` and `qshield-pqc-enterprise` v2.0 services.
+见 [v9.0.0 的更新记录](https://github.com/Johnson-Durui/QuantumVista-QShield/blob/v9.0.0/CHANGELOG.md)。里面有些说法不成立，改正的部分写在上面。
 
 ---
 
-## [QuantumVista Studio 8.0.0 / QShield PQC Enterprise 1.0.0] — 2026
+# Changes
 
-### QuantumVista Studio `v8.0.0` (25 C++20 engines)
-- Pure-software refactor: three-way ideal / custom Kraus / ZNE noise comparison, OpenQASM 3.0 / Qiskit / Cirq / PennyLane conversion with statevector equivalence, real CSV/JSON business solvers (Portfolio / VRP / MaxCut), 47 compute solvers, 52 canonical routes.
+## 10.0.0 (2026-12-23)
 
-### QShield PQC Enterprise `v1.0.0` (6 zero-dependency C++20 engines)
-- FIPS 202/203/204/205, AES-256-GCM, X25519, IETF hybrid envelope, CBOM scanner with CycloneDX 1.6 export, tamper-evident KMS, 3-tier SLH-DSA / ML-DSA PKI, Mosca HNDL compliance; 48/48 KATs, 29 routes.
+QuantumVista 10.0.0 and QShield 3.0.0. The repository is now called Spear and Shield. It keeps what can be explained and checked, rewritten around one thing: old locks hide a straight line, and new locks make it disappear.
+
+**New**
+
+- A web page: turn the secret key and watch the plate, read the key with a ruler, nudge every point, work through 2,051 official test cases on the spot, change one bit of a signature. All computing happens in the browser.
+- 19,862 official test cases (NIST ACVP, Wycheproof, the Bitcoin proposals) at fixed versions with their SHA-256 checked, all run again by CI on every commit. The result is written to `docs/VERIFICATION.md`, and a number that differs is a failure.
+- QShield completes FIPS 203, 204 and 205: checks of private keys, contexts, pre-hashing, external μ, all twelve SLH-DSA parameter sets, SHA-2, and messages whose length is not a whole number of bytes.
+- P2MR addresses and spending checks after the current draft of BIP-360.
+- QuantumVista has a new Shor engine: it is given the public key only, computes the exact probability of every reading, and reports two success rates. `quantumvista shor` draws the plate in the terminal.
+- Every engine of the simulator is compared with an independent tool by `quantumvista/tests/reference/run_reference.py`.
+- The C++ code builds with MSVC, GCC and Clang, and to WebAssembly. `pip install` compiles it; the release page also has ready-made wheels.
+
+**Corrected**
+
+- 9.x described BIP-360 as P2QRH with post-quantum signatures. The current draft is called P2MR and contains no post-quantum signature. The double signature of Schnorr plus ML-DSA is this project's own experiment and is now described as such.
+- Without the C++ library, 9.x silently used fake cryptography in its place. Now that is an error.
+- The noisy simulator applied controlled gates and three-qubit gates wrongly: without any noise, a Toffoli gate had a fidelity of 0.56.
+- The "10.88x" error mitigation did not hold: the extrapolation was chosen by looking at the right answer. The method is now fixed beforehand and the result reported whatever it is.
+- Entanglement entropies of the MPS engine were off by up to one bit, and the Lanczos engine returned results that had not converged. Both were rewritten.
+- Converting an ECDSA signature to DER could write past the end of a buffer. Fixed.
+
+**Removed**
+
+- Results that were invented or cannot be checked: the compliance score, the quantum threat table, the TLS comparison, the Bitcoin "portfolio", the resource estimator, the lithium hydride engine, the cat and GKP code curves and others.
+- Modules nobody had ever checked: boson sampling, the Hubbard model, time crystals, Rydberg atoms, lattice surgery, QKD, pulse simulation, HHL, QSVT, the finance and logistics solvers, OpenQASM 3 and others.
+- Both React consoles, the Docker files, the start scripts, and the DLLs that were committed to the repository.
+- The old code and documents are still at [v9.0.0](https://github.com/Johnson-Durui/QuantumVista-QShield/tree/v9.0.0).
+
+**Renamed**
+
+- `01-quantum-cloud-platform/` is now `quantumvista/`, and `02-pqc-security-platform/` is now `qshield/`.
+
+## 9.0.0 (2026-12-09) and earlier
+
+See the [changelog of v9.0.0](https://github.com/Johnson-Durui/QuantumVista-QShield/blob/v9.0.0/CHANGELOG.md). Some of its claims do not hold; the corrections are listed above.
