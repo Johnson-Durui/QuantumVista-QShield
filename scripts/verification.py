@@ -1,4 +1,4 @@
-"""Run the official test vectors and write docs/VERIFICATION.md from the result.
+"""Run the official test vectors; write docs/VERIFICATION.md and the tables of both READMEs from the result.
 
     python scripts/fetch_vectors.py            # once: downloads and checks the vector files
     python scripts/verification.py             # runs every case (about ten minutes) and writes the page
@@ -28,6 +28,38 @@ WHAT = {
     "wycheproof": "C2SP Wycheproof: malformed and borderline inputs, collected from mistakes found in other libraries",
     "bips": "Test vectors of BIP-340 (Schnorr), BIP-341 (Taproot) and the draft BIP-360 (P2MR)",
 }
+
+
+README_GROUPS = [
+    (["ML-KEM"], "ML-KEM (FIPS 203)"),
+    (["ML-DSA"], "ML-DSA (FIPS 204)"),
+    (["SLH-DSA"], "SLH-DSA (FIPS 205)"),
+    (["SHA-2", "SHA-3", "HMAC"], "SHA-2, SHA-3, HMAC"),
+    (["AES-GCM"], "AES-256-GCM"),
+    (["X25519"], "X25519"),
+    (["secp256k1 ECDSA", "BIP-340 Schnorr", "BIP-341 Taproot", "BIP-360 P2MR"], "secp256k1, Schnorr, Taproot, P2MR"),
+]
+README_HEAD = {
+    "README.md": ("算法", "考题出自", "考题", "通过", "不通过", "跳过", "合计"),
+    "README.en.md": ("Algorithm", "Cases from", "Cases", "Passed", "Failed", "Skipped", "All"),
+}
+README_BLOCK = re.compile(r"(<!-- evidence:start[^\n]*-->\n).*?(<!-- evidence:end -->)", re.S)
+
+
+def readme_table(rep: runner.Report, name: str) -> str:
+    """The short table of a README: one row per group of algorithms."""
+    h = README_HEAD[name]
+    out = [f"| {h[0]} | {h[1]} | {h[2]} | {h[3]} | {h[4]} | {h[5]} |", "|---|---|---:|---:|---:|---:|"]
+    rows, seen = runner.summary_rows(rep), 0
+    for families, title in README_GROUPS:
+        mine = [r for r in rows if r["family"] in families]
+        total = {k: sum(r[k] for r in mine) for k in ("cases", "passed", "failed", "skipped")}
+        seen += total["cases"]
+        sources = ", ".join(dict.fromkeys(r["source"] for r in mine))
+        out.append(f"| {title} | {sources} | {total['cases']:,} | {total['passed']:,} | {total['failed']:,} | {total['skipped']:,} |")
+    assert seen == len(rep.results), "a family is missing from README_GROUPS"
+    out.append(f"| **{h[6]}** | | **{seen:,}** | **{rep.passed:,}** | **{rep.failed:,}** | **{rep.skipped:,}** |")
+    return "\n".join(out) + "\n"
 
 
 def source_lines(meta: dict) -> list[str]:
@@ -110,19 +142,26 @@ def main() -> int:
     old = PAGE.read_text(encoding="utf-8") if PAGE.is_file() else ""
     kept = re.search(re.escape(SIM_START) + r"\n(.*?)\n?" + re.escape(SIM_END), old, re.S)
     simulator = a.simulator.read_text(encoding="utf-8") if a.simulator else (kept.group(1) if kept else "")
-    page = render(rep, simulator)
+    pages = {PAGE if a.check else a.out: render(rep, simulator)}
+    if a.pack == str(FULL):
+        for name in README_HEAD:
+            text = (ROOT / name).read_text(encoding="utf-8")
+            if not README_BLOCK.search(text):
+                print(f"{name} has lost its evidence:start and evidence:end marks", file=sys.stderr)
+                return 1
+            pages[ROOT / name] = README_BLOCK.sub(lambda m, n=name: m[1] + readme_table(rep, n) + m[2], text)
     if a.json:
         a.json.write_text(json.dumps(rep.to_json(), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     for r in runner.iter_failures(rep):
         print(f"FAIL {r.case['id']}: {r.detail}", file=sys.stderr)
     print(f"{len(rep.results):,} cases, {rep.passed:,} passed, {rep.failed:,} failed, {rep.skipped:,} skipped, {rep.seconds:.0f} s")
-    if a.check:
-        if page != old:
-            print("docs/VERIFICATION.md differs from this run. Run python scripts/verification.py and commit it.", file=sys.stderr)
+    for path, text in pages.items():
+        if not a.check:
+            path.write_text(text, encoding="utf-8", newline="\n")
+            print(f"wrote {path}")
+        elif not path.is_file() or path.read_text(encoding="utf-8") != text:
+            print(f"{path.relative_to(ROOT)} differs from this run. Run python scripts/verification.py and commit it.", file=sys.stderr)
             return 1
-    else:
-        a.out.write_text(page, encoding="utf-8", newline="\n")
-        print(f"wrote {a.out}")
     return 1 if rep.failed else 0
 
 
