@@ -370,5 +370,37 @@ These are test vectors, run by the authors of the code. They are not a CAVP cert
 Repeat it: `python scripts/fetch_vectors.py`, then `qshield conformance --pack vectors-cache/full.jsonl.gz`. The installed package carries a smaller selection of the same files; `qshield conformance` runs it in seconds.
 
 <!-- simulator:start -->
+## QuantumVista against independent tools
 
+Written by `quantumvista/tests/reference/run_reference.py` on Windows, AMD64. CI runs the same
+comparisons on Linux and fails outside the limits; the last digits differ from one compiler to the next.
+
+| engine | compared with | what is compared | cases | largest difference |
+|---|---|---|---:|---|
+| state vector | Qiskit 2.6.3 | amplitudes of random circuits with every gate, exported as OpenQASM 2 and read by Qiskit | 40 | 1.4e-15 |
+| density matrix | NumPy 2.5.5 | density matrix of random noisy circuits, against explicit Kraus sums (depolarizing, T1, dephasing) | 12 | 1.0e-15 |
+| stabilizer | Stim 1.16.0 | set of possible outcomes (affine subspace spanned by 400 shots) of random Clifford circuits on 10 to 200 qubits; difference = circuits where the sets differ | 20 | 0 |
+| MPS | NumPy 2.5.5 | Schmidt entropy of every bond and ⟨Z⟩ of every qubit, 10-qubit random circuits, against the full state | 8 | 5.6e-15 |
+| noisy MPO | NumPy 2.5.5 | ⟨Z⟩ of every qubit and purity of noisy one-dimensional circuits without truncation, against Kraus sums | 6 | 1.3e-14 |
+| TEBD spin chain | NumPy 2.5.5 | ⟨Z⟩ of 8 spins after t = 0.8 in 64 second-order Trotter steps, against exp(-iHt); the difference is the Trotter error | 3 | 5.3e-05 |
+| Lanczos | NumPy 2.5.5 | lowest distinct eigenvalues of random Pauli sums and two spin models (4 to 10 qubits), against dense diagonalisation | 10 | 4.9e-09 |
+| VQE energy and gradient | NumPy 2.5.5 | energy of the ansatz and its parameter-shift gradient, against a NumPy state and central finite differences (step 1e-5) | 4 | 5.9e-11 |
+| matching decoder | PyMatching 2.4.0 | weight of the minimum-weight correction, surface codes d = 3 to 9, one round and four rounds in space and time, shot by shot | 2400 | 0 |
+| phenomenological surface code | Stim 1.16.0 | logical error rate of the engine against the same decoder on Stim's samples, d = 3, 3 noisy rounds and a perfect one, p = 0.03 for data and measurement errors | 40000 | 0.0025 (0.0852 against 0.0826) |
+| phenomenological decoder | PyMatching 2.4.0 | weight of the minimum-weight correction on the same 4000 Stim samples, same graph and weights, d = 3, 3 noisy rounds and a perfect one, p = 0.03 for data and measurement errors | 4000 | 0 |
+| phenomenological decoder | PyMatching 2.4.0 | for information: samples among these 4000 where the two decoders choose different corrections of the same weight and the logical result differs, d = 3, 3 noisy rounds and a perfect one, p = 0.03 for data and measurement errors | 4000 | 181 |
+| phenomenological decoder | Stim 1.16.0 + PyMatching 2.4.0 | for information: logical error rate when PyMatching takes its weights from Stim's error model (parallel edges merged), against the engine, d = 3, 3 noisy rounds and a perfect one, p = 0.03 for data and measurement errors | 40000 | 0.0142 (0.0852 against 0.0709) |
+| phenomenological surface code | Stim 1.16.0 | logical error rate of the engine against the same decoder on Stim's samples, d = 5, 5 noisy rounds and a perfect one, p = 0.02 for data and measurement errors | 40000 | 0.0004 (0.0345 against 0.0340) |
+| phenomenological decoder | PyMatching 2.4.0 | weight of the minimum-weight correction on the same 4000 Stim samples, same graph and weights, d = 5, 5 noisy rounds and a perfect one, p = 0.02 for data and measurement errors | 4000 | 0 |
+| phenomenological decoder | PyMatching 2.4.0 | for information: samples among these 4000 where the two decoders choose different corrections of the same weight and the logical result differs, d = 5, 5 noisy rounds and a perfect one, p = 0.02 for data and measurement errors | 4000 | 94 |
+| phenomenological decoder | Stim 1.16.0 + PyMatching 2.4.0 | for information: logical error rate when PyMatching takes its weights from Stim's error model (parallel edges merged), against the engine, d = 5, 5 noisy rounds and a perfect one, p = 0.02 for data and measurement errors | 40000 | 0.0043 (0.0345 against 0.0301) |
+| BP+OSD decoder | ldpc 2.4.1 | logical block error rate of the [[72, 12, 6]] bivariate bicycle code, p = 0.03, independent samples; ldpc with min-sum scaling 0.8, 40 iterations, OSD-CS of order 12 | 8000 | 0.0000 (0.0393 against 0.0393) |
+| BP+OSD decoder | ldpc 2.4.1 | logical block error rate of the [[72, 12, 6]] bivariate bicycle code, p = 0.06, independent samples; ldpc with min-sum scaling 0.8, 40 iterations, OSD-CS of order 12 | 8000 | 0.0030 (0.2505 against 0.2535) |
+| Grover search | closed form | success probability after every iteration, against sin^2((2k + 1) theta), 6 to 14 qubits | 5 | 1.8e-13 |
+| Shor, elliptic curves | NumPy 2.5.5 | outcome distribution and both success rates on y^2 = x^3 + 7 over F_13, F_43, F_79, F_97, against an oracle built from the secret and a 2D FFT | 15 | 7.8e-16 |
+
+17 of 17 comparisons are within their limits.
+For error rates the limit is four standard deviations of the difference of two independent estimates.
+Where several corrections have the same minimum weight, two matching decoders may pick different ones; this changes
+single shots, not the error rates. Rows marked "for information" have no limit and are not counted.
 <!-- simulator:end -->

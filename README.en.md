@@ -22,7 +22,7 @@ The page needs no installation, works on a phone, and does all its computing in 
 
 - Turn the secret key and watch the plate turn with it, or let the page hide a key and find it with the ruler.
 - Nudge every point a little and see when the rows disappear.
-- Press a button and your browser works through 2,051 official test cases on the spot.
+- Press a button and your browser works through 2,051 official test cases on the spot: inputs and correct answers published by NIST and others.
 - Write a sentence, sign it, change one bit of the signature, and watch it become void.
 
 ## Run it on your computer
@@ -37,11 +37,15 @@ quantumvista shor
 
 `qshield conformance` runs the official test cases that come with the repository. `quantumvista shor` draws the plate in your terminal and reads the secret key off it.
 
-You need Python 3.10 or later and a C++20 compiler: Visual Studio 2022 Build Tools on Windows, `build-essential` on Ubuntu, the Xcode command line tools on macOS. If you would rather not install a compiler, take a ready-made wheel from [Releases](../../releases).
+You need Python 3.10 or later and a C++20 compiler: Visual Studio 2022 Build Tools on Windows, `build-essential` on Ubuntu, the Xcode command line tools on macOS. The Python of Ubuntu and Homebrew refuses a plain `pip install`; run `python3 -m venv .venv && . .venv/bin/activate` first.
+
+If you would rather not install a compiler, take a ready-made wheel from [Releases](../../releases): Windows (x64), Linux (x86-64) or macOS (Apple silicon).
 
 ## The two programs
 
-**QuantumVista** is a quantum circuit simulator, and the spear is its Shor engine. This is the plate it draws in a terminal: every cell is one step, the circles are where the readings pile up, and the filled ones lie on the ruler.
+### QuantumVista
+
+A quantum circuit simulator; the spear is its Shor engine. This is the plate it draws in a terminal: every cell is one step, the circles are where the readings pile up, and the filled ones lie on the ruler.
 
 ```console
 $ quantumvista shor
@@ -82,7 +86,9 @@ or 91.9% if up to 9 nearby readings are checked against Q.
 
 It also simulates noisy circuits, tensor networks, spin chains and quantum error-correcting codes. [One table](quantumvista/README.md#english) says for every engine what it computes, whether that is exact, which independent tool it was compared with, and how large the difference was.
 
-**QShield** is a post-quantum cryptography library written from scratch, using no other cryptographic library. Sign a file, change one word, and the signature is void:
+### QShield
+
+A post-quantum cryptography library written from scratch, using no other cryptographic library. Sign a file, change one word, and the signature is void:
 
 ```console
 $ qshield keygen --label me
@@ -124,9 +130,13 @@ flowchart LR
 
 The page and the command line are built from the same C++ source. Change it and both change, and both have to pass the tests again.
 
-**The spear.** The curve is y² = x³ + 7, the same equation Bitcoin uses with far smaller numbers: x and y run from 0 to 42, which gives 31 points. The simulator uses 19 qubits and computes the exact probability of every reading of Shor's algorithm. The bright points satisfy x × d = y, counting round to 0 at 31, so measuring x and y gives the secret key d.
+### The spear
 
-**The shield.** An ML-KEM public key is a set of equations as well, with every result nudged by −2 to 2. Without the error, the elimination taught at school finds all 768 unknowns in a few seconds. With it, elimination returns wrong numbers, and the time taken by the best known attacks grows exponentially with the number of unknowns.
+The curve is y² = x³ + 7, the same equation Bitcoin uses with far smaller numbers: x and y run from 0 to 42, which gives 31 points. The simulator uses 19 qubits and computes the exact probability of every reading of Shor's algorithm. The bright points satisfy x × d = y, counting round to 0 at 31, so measuring x and y gives the secret key d.
+
+### The shield
+
+The right half of the picture at the top is the same simulation with a random error added to every step. ML-KEM rests on the same idea at a far larger size: an ML-KEM-768 public key is a set of equations in 768 unknowns, with every result nudged by −2 to 2. Without the error, the elimination taught at school solves it in a few seconds. With it, elimination returns wrong numbers, and the time taken by the best known attacks grows exponentially with the number of unknowns.
 
 ## Test results
 
@@ -143,6 +153,8 @@ The page and the command line are built from the same C++ source. Change it and 
 | X25519 | Wycheproof | 518 | 518 | 0 | 0 |
 | secp256k1, Schnorr, Taproot, P2MR | Wycheproof, bitcoin/bips | 783 | 711 | 0 | 72 |
 | **All** | | **19,862** | **18,885** | **0** | **977** |
+
+There are no official test cases for a simulator, so it is compared with independent tools: Qiskit, Stim, PyMatching, ldpc and NumPy. 17 of 17 comparisons are within their limits; the table is at the end of [docs/VERIFICATION.md](docs/VERIFICATION.md).
 <!-- evidence:end -->
 
 To run them again:
@@ -165,7 +177,7 @@ The first command downloads the test cases at fixed versions and checks the SHA-
 ## Development
 
 ```bash
-pip install -e "./qshield[dev]" -e "./quantumvista[dev]"
+pip install -e "./qshield[dev]" -e "./quantumvista[dev]" ziglang==0.17.1
 pytest qshield/tests
 pytest quantumvista/tests
 python scripts/build_wasm.py

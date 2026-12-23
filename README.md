@@ -22,7 +22,7 @@
 
 - 转动私钥，看底片跟着转；或者让网页藏一个，你用尺子把它读出来。
 - 把每个点推歪一点，看直线什么时候消失。
-- 按一下按钮，让浏览器当场算完 2,051 道官方考题。
+- 按一下按钮，让浏览器当场算完 2,051 道官方考题，也就是 NIST 等机构公布的输入和标准答案。
 - 写一句话，签上名，再改掉签名里的一个比特，看它作废。
 
 ## 装到自己的电脑
@@ -37,11 +37,15 @@ quantumvista shor
 
 `qshield conformance` 跑随仓库附带的官方考题，`quantumvista shor` 在终端里画出底片并读出私钥。
 
-需要 Python 3.10 以上和一个 C++20 编译器：Windows 装 Visual Studio 2022 生成工具，Ubuntu 装 `build-essential`，macOS 装 Xcode 命令行工具。不想装编译器，就到 [Releases](../../releases) 下载现成的 wheel。
+需要 Python 3.10 以上和一个 C++20 编译器：Windows 装 Visual Studio 2022 生成工具，Ubuntu 装 `build-essential`，macOS 装 Xcode 命令行工具。Ubuntu 和 Homebrew 的 Python 不让直接 `pip install`，先运行 `python3 -m venv .venv && . .venv/bin/activate`。
+
+不想装编译器，就到 [Releases](../../releases) 下载现成的 wheel，有 Windows（x64）、Linux（x86-64）和 macOS（苹果芯片）的。
 
 ## 两个程序
 
-**QuantumVista** 是量子线路模拟器，矛就是它的 Shor 引擎。下面是它在终端里画的底片：每一格是一步，圆点是读数堆起来的地方，实心的几个正好在尺子上。
+### QuantumVista
+
+量子线路模拟器，矛就是它的 Shor 引擎。下面是它在终端里画的底片：每一格是一步，圆点是读数堆起来的地方，实心的几个正好在尺子上。
 
 ```console
 $ quantumvista shor
@@ -82,7 +86,9 @@ or 91.9% if up to 9 nearby readings are checked against Q.
 
 它还能模拟含噪线路、张量网络、自旋链和量子纠错码。每个引擎算什么、精确不精确、和哪个独立的工具比过、差了多少，[一张表](quantumvista/README.md)写清楚。
 
-**QShield** 是从零手写的抗量子密码库，不依赖任何别的密码库。给文件签名，改一个词，签名就作废：
+### QShield
+
+从零手写的抗量子密码库，不依赖任何别的密码库。给文件签名，改一个词，签名就作废：
 
 ```console
 $ qshield keygen --label me
@@ -124,9 +130,13 @@ flowchart LR
 
 网页和命令行用的是同一份 C++ 源代码。改了源代码，两边一起变，两边都要重新通过考题。
 
-**矛。** 曲线是 y² = x³ + 7，和比特币用的是同一个式子，只是数字小得多：x 和 y 只取 0 到 42，一共 31 个点。模拟器用 19 个量子比特精确算出 Shor 算法每种读数的概率。亮点满足 x × d = y（数到 31 从 0 重数），所以量出 x 和 y 就能算出私钥 d。
+### 矛
 
-**盾。** ML-KEM 的公钥也是一组方程，每个结果都被推歪了 −2 到 2。没有误差，中学学过的消元法几秒钟就能解出 768 个未知数；有了误差，消元法只会算出错数，已知最好的攻击所需的时间也随未知数的个数指数增长。
+曲线是 y² = x³ + 7，和比特币用的是同一个式子，只是数字小得多：x 和 y 只取 0 到 42，一共 31 个点。模拟器用 19 个量子比特精确算出 Shor 算法每种读数的概率。亮点满足 x × d = y（数到 31 从 0 重数），所以量出 x 和 y 就能算出私钥 d。
+
+### 盾
+
+最上面那张图的右半边还是同一个模拟，只是每一步都加了随机误差。ML-KEM 用的是同一个道理，规模大得多：ML-KEM-768 的公钥是一组有 768 个未知数的方程，每个结果都被推歪了 −2 到 2。没有误差，中学学过的消元法几秒钟就能把它解出来；有了误差，消元法只会算出错数，已知最好的攻击所需的时间也随未知数的个数指数增长。
 
 ## 验算结果
 
@@ -143,6 +153,8 @@ flowchart LR
 | X25519 | Wycheproof | 518 | 518 | 0 | 0 |
 | secp256k1, Schnorr, Taproot, P2MR | Wycheproof, bitcoin/bips | 783 | 711 | 0 | 72 |
 | **合计** | | **19,862** | **18,885** | **0** | **977** |
+
+模拟器不是密码，没有官方考题，所以和独立的工具比：Qiskit、Stim、PyMatching、ldpc 和 NumPy。17 项比较里有 17 项在允许的差异之内，表在 [docs/VERIFICATION.md](docs/VERIFICATION.md) 的末尾。
 <!-- evidence:end -->
 
 重跑一遍：
@@ -165,7 +177,7 @@ python scripts/verification.py --check
 ## 开发
 
 ```bash
-pip install -e "./qshield[dev]" -e "./quantumvista[dev]"
+pip install -e "./qshield[dev]" -e "./quantumvista[dev]" ziglang==0.17.1
 pytest qshield/tests
 pytest quantumvista/tests
 python scripts/build_wasm.py

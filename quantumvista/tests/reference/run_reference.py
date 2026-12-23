@@ -169,7 +169,7 @@ def mpo_vs_numpy() -> Dict[str, Any]:
                     abs(mpo["purity"] - float(np.real(np.trace(rho @ rho)))))
         cases += 1
     return dict(engine="noisy MPO", tool=f"NumPy {np.__version__}", what=(
-        "<Z> of every qubit and purity of noisy one-dimensional circuits without truncation, against Kraus sums"),
+        "⟨Z⟩ of every qubit and purity of noisy one-dimensional circuits without truncation, against Kraus sums"),
         cases=cases, diff=worst, limit=1e-9)
 
 
@@ -191,7 +191,7 @@ def mps_vs_numpy() -> Dict[str, Any]:
                     float(np.max(np.abs(np.array(run["z_expectations"]) - ref.z_expectations(psi, n)))))
         cases += 1
     return dict(engine="MPS", tool=f"NumPy {np.__version__}", what=(
-        "Schmidt entropy of every bond and <Z> of every qubit, 10-qubit random circuits, against the full state"),
+        "Schmidt entropy of every bond and ⟨Z⟩ of every qubit, 10-qubit random circuits, against the full state"),
         cases=cases, diff=worst, limit=1e-10)
 
 
@@ -206,7 +206,7 @@ def tebd_vs_numpy() -> Dict[str, Any]:
                                       num_steps=steps)
         worst, cases = max(worst, float(np.max(np.abs(np.asarray(run["z_grid"])[-1] - want)))), cases + 1
     return dict(engine="TEBD spin chain", tool=f"NumPy {np.__version__}", what=(
-        "<Z> of 8 spins after t = 0.8 in 64 second-order Trotter steps, against exp(-iHt); the difference is the "
+        "⟨Z⟩ of 8 spins after t = 0.8 in 64 second-order Trotter steps, against exp(-iHt); the difference is the "
         "Trotter error"), cases=cases, diff=worst, limit=1e-3)
 
 
