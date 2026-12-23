@@ -13,12 +13,15 @@ from __future__ import annotations
 import base64
 import binascii
 import hmac
+import ipaddress
 import secrets
+import socket
+from pathlib import PurePath
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import __version__, crypto
@@ -26,7 +29,10 @@ from ..native import info as native_info
 from ..keystore import ALGORITHMS, KeyStore, KeyStoreError, WrongPassphrase
 
 MAX_B64 = 2 * 1024 * 1024
-LOOPBACK = {"127.0.0.1", "localhost", "[::1]", "::1"}
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+EVERY_ADDRESS = {"0.0.0.0", "::"}
+ABOUT = ("This is the QShield local API. /api/health answers without a token; everything else needs the header "
+         "X-QShield-Token printed at start-up.\n\n")
 
 
 class Strict(BaseModel):
@@ -120,25 +126,38 @@ def _unb64(s: str, what: str) -> bytes:
         raise HTTPException(422, f"{what} is not valid base64") from exc
 
 
+def _names_this_computer(host_header: str, listening_on: str) -> bool:
+    """Whether the Host header is one this server can be reached by. A website can point its own name at this
+    computer (DNS rebinding), but the browser then still sends that name, and it is not one of these."""
+    name = host_header[1:].split("]")[0] if host_header.startswith("[") else host_header.split(":")[0]
+    name = name.lower()
+    if name in LOOPBACK or name == listening_on.lower():
+        return True
+    if listening_on not in EVERY_ADDRESS:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return name == socket.gethostname().lower()
+
+
 def create_app(host: str = "127.0.0.1", port: int = 8788, token: Optional[str] = None,
                keystore: Optional[KeyStore] = None) -> tuple[FastAPI, str]:
     token = token or secrets.token_urlsafe(24)
     ks = keystore or KeyStore()
     lib = native_info()  # raises NativeCoreUnavailable: the server does not start without the library
-    allowed_hosts = {h for h in LOOPBACK} | {host}
-    allowed_origins = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]", host)}
     app = FastAPI(title="QShield local API", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         host_header = request.headers.get("host", "")
-        name = host_header.rsplit(":", 1)[0] if not host_header.startswith("[") else host_header.split("]")[0] + "]"
-        if name not in allowed_hosts:
+        if not _names_this_computer(host_header, host):
             return JSONResponse({"error": "unknown host"}, status_code=400)
         path = request.url.path
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
-            if origin is not None and origin not in allowed_origins:
+            if origin is not None and origin != f"http://{host_header}":
                 return JSONResponse({"error": "cross-origin request refused"}, status_code=403)
         if path.startswith("/api/") and path != "/api/health":
             given = request.headers.get("x-qshield-token", "")
@@ -165,6 +184,11 @@ def create_app(host: str = "127.0.0.1", port: int = 8788, token: Optional[str] =
         return JSONResponse({"error": str(exc)}, status_code=400)
 
     # ------------------------------------------------------------- status
+    @app.get("/", include_in_schema=False)
+    def about() -> PlainTextResponse:
+        routes = [(r.path, m) for r in app.routes if r.path.startswith("/api/") for m in r.methods - {"HEAD"}]
+        return PlainTextResponse(ABOUT + "".join(f"{m:<5} {path}\n" for path, m in sorted(routes)))
+
     @app.get("/api/health")
     def health() -> dict:
         return {"status": "ok", "version": __version__,
@@ -236,7 +260,7 @@ def create_app(host: str = "127.0.0.1", port: int = 8788, token: Optional[str] =
     @app.post("/api/scan")
     def scan(req: ScanReq) -> dict:
         from ..scanner import scan_text
-        return scan_text(req.text, Path(req.filename).name or "snippet.txt").to_json()
+        return scan_text(req.text, PurePath(req.filename).name or "snippet.txt").to_json()
 
     # ------------------------------------------------------------ bitcoin
     @app.post("/api/bitcoin/address")

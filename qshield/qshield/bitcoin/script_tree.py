@@ -27,10 +27,15 @@ def _walk(node: Any, leaves: list[Leaf], depth: int) -> bytes:
     if depth > 128:
         raise ValueError("script tree deeper than 128 levels")
     if isinstance(node, dict):
-        version = int(node.get("leafVersion", TAPSCRIPT_LEAF_VERSION))
+        script, version = node.get("script"), node.get("leafVersion", TAPSCRIPT_LEAF_VERSION)
+        number = node.get("id", len(leaves))
+        if not isinstance(script, str):
+            raise ValueError('a leaf needs "script", the script as hexadecimal text')
+        if type(version) is not int or type(number) is not int:
+            raise ValueError('"leafVersion" and "id" of a leaf are whole numbers')
         if version & 1 or not 0 <= version <= 0xFE:
             raise ValueError(f"invalid leaf version {version:#x}")
-        leaf = Leaf(int(node.get("id", len(leaves))), bytes.fromhex(node["script"]), version)
+        leaf = Leaf(number, bytes.fromhex(script), version)
         leaf.leaf_hash = crypto.tapleaf_hash(version, leaf.script)
         leaves.append(leaf)
         return leaf.leaf_hash

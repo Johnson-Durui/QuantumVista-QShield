@@ -1,6 +1,8 @@
 """Local API: safety rules and the answers of each endpoint."""
 
-import math
+import io
+import re
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -23,8 +25,8 @@ BELL = to_qasm2(QuantumCircuit(2).h(0).cx(0, 1))
 
 
 @pytest.fixture
-def client(tmp_path):
-    app, token = create_app("127.0.0.1", 8765, web_dir=tmp_path / "missing")
+def client():
+    app, token = create_app("127.0.0.1", 8765)
     c = TestClient(app, base_url=BASE)
     c.headers["x-quantumvista-token"] = token
     return c
@@ -106,21 +108,54 @@ def test_spin_chain_energies(client):
     assert r["eigenvalues"] == pytest.approx(list(exact[:len(r["eigenvalues"])]), abs=1e-7)
 
 
-def test_root_page(client, tmp_path):
+def test_root_says_what_this_is_and_no_files_are_served(client):
     r = client.get("/")
-    assert r.status_code == 200 and "johnson-durui.github.io/QuantumVista-QShield" in r.text
-    assert "/api/circuit/run" in r.text and r.text.count(".") <= 6
-    web = tmp_path / "web"
-    web.mkdir()
-    (web / "index.html").write_text("<p>console</p>", encoding="utf-8")
-    (web / "app.js").write_text("1;", encoding="utf-8")
-    (tmp_path / "secret.txt").write_text("secret", encoding="utf-8")
-    app, _ = create_app("127.0.0.1", 8765, web_dir=web)
-    c = TestClient(app, base_url=BASE)
-    assert c.get("/").text == "<p>console</p>" and c.get("/app.js").text == "1;"
-    assert "secret" not in c.get("/..%2fsecret.txt").text and "secret" not in c.get("/../secret.txt").text
+    assert r.status_code == 200 and "johnson-durui.github.io/QuantumVista-QShield" in r.text and "/api/circuit/run" in r.text
+    for path in ("/index.html", "/app.py", "/..%2fapp.py", "/api/nothing"):
+        assert client.get(path).status_code == 404, path
+
+
+def test_remote_clients_reach_a_server_opened_to_the_network():
+    """--allow-remote --host 0.0.0.0: the Host header then names one of this computer's addresses."""
+    for listen, header in (("0.0.0.0", "192.168.1.20:8765"), ("::", "[fd00::5]:8765"), ("fd00::5", "[fd00::5]:8765"),
+                           ("[fd00::5]", "[fd00::5]:8765"), ("0.0.0.0", "127.0.0.1:8765"), ("192.168.1.20", "192.168.1.20:8765")):
+        app, token = create_app(listen, 8765)
+        api = TestClient(app, base_url=BASE)
+        assert api.get("/api/health", headers={"host": header}).status_code == 200, (listen, header)
+        assert api.get("/api/health", headers={"host": "attacker.example"}).status_code == 400
+        send = {"host": header, "x-quantumvista-token": token}
+        assert api.post("/api/circuit/run", json={"qasm": BELL}, headers={**send, "origin": "http://attacker.example"}).status_code == 403
+        assert api.post("/api/circuit/run", json={"qasm": BELL}, headers={**send, "origin": f"http://{header}"}).status_code == 200
+    app, _ = create_app("192.168.1.20", 8765)
+    assert TestClient(app).get("/api/health", headers={"host": "192.168.1.21:8765"}).status_code == 400
+
+
+def test_every_address_that_serve_prints_exists(monkeypatch, capsys):
+    uvicorn, started = pytest.importorskip("uvicorn"), {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: started.update(app=app, **kw))
+    assert main(["serve"]) == 0
+    addresses = re.findall(r"http://[^\s)]+", capsys.readouterr().out)
+    assert addresses and started["host"] == "127.0.0.1"
+    for address in addresses:
+        assert "#" not in address and TestClient(started["app"], base_url=BASE).get(address).status_code == 200, address
 
 
 def test_serve_refuses_a_public_address(capsys):
     assert main(["serve", "--host", "0.0.0.0"]) == 2
     assert "--allow-remote" in capsys.readouterr().err
+
+
+def test_the_token_is_there_before_the_server_starts(monkeypatch):
+    """Started by another program, the output is a file or a pipe: what is not flushed stays invisible."""
+    uvicorn, seen = pytest.importorskip("uvicorn"), {}
+
+    class Output(io.StringIO):
+        flushed = ""
+
+        def flush(self):
+            self.flushed = self.getvalue()
+
+    monkeypatch.setattr(sys, "stdout", Output())
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(text=sys.stdout.flushed))
+    assert main(["serve"]) == 0
+    assert "x-quantumvista-token): " in seen["text"]

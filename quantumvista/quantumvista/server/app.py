@@ -11,12 +11,13 @@ Safety rules, enforced here and tested in tests/test_server.py:
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import secrets
-from pathlib import Path
+import socket
 from typing import Literal, Optional, Tuple
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import __version__
@@ -27,8 +28,8 @@ from ..simulators.cpp_engine import cpp_core_info
 from ..verticals.shor_ecdlp import run_shor_ecdlp
 from ..verticals.spin_models import lowest_levels
 
-WEB_DIR = Path(__file__).resolve().parents[1] / "web"
-LOOPBACK = {"127.0.0.1", "localhost", "[::1]", "::1"}
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+EVERY_ADDRESS = {"0.0.0.0", "::"}
 TOKEN_HEADER = "x-quantumvista-token"
 ABOUT = ("This is the QuantumVista local API; the web page is https://johnson-durui.github.io/QuantumVista-QShield/ "
          "and the endpoints are GET /api/health and POST /api/circuit/run, /api/shor, /api/qec/surface-code and "
@@ -85,25 +86,37 @@ class SpinChain(Strict):
     hx: float = 0.45
 
 
-def create_app(host: str = "127.0.0.1", port: int = 8765, token: Optional[str] = None,
-               web_dir: Optional[Path] = None) -> Tuple[FastAPI, str]:
+def _names_this_computer(host_header: str, listening_on: str) -> bool:
+    """Whether the Host header is one this server can be reached by. A website can point its own name at this
+    computer (DNS rebinding), but the browser then still sends that name, and it is not one of these."""
+    name = host_header[1:].split("]")[0] if host_header.startswith("[") else host_header.split(":")[0]
+    name = name.lower()
+    if name in LOOPBACK or name == listening_on.lower():
+        return True
+    if listening_on not in EVERY_ADDRESS:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return name == socket.gethostname().lower()
+
+
+def create_app(host: str = "127.0.0.1", port: int = 8765, token: Optional[str] = None) -> Tuple[FastAPI, str]:
     """The app and its token. Raises NativeCoreUnavailable if the native library is missing."""
     token = token or secrets.token_urlsafe(24)
     core = cpp_core_info()
-    web = WEB_DIR if web_dir is None else Path(web_dir)
-    allowed_hosts = LOOPBACK | {host}
-    allowed_origins = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]", host)}
+    host = host.strip("[]")
     app = FastAPI(title="QuantumVista local API", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         host_header = request.headers.get("host", "")
-        name = host_header.split("]")[0] + "]" if host_header.startswith("[") else host_header.rsplit(":", 1)[0]
-        if name not in allowed_hosts:
+        if not _names_this_computer(host_header, host):
             return JSONResponse({"error": "unknown host"}, status_code=400)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
-            if origin is not None and origin not in allowed_origins:
+            if origin is not None and origin != f"http://{host_header}":
                 return JSONResponse({"error": "cross-origin request refused"}, status_code=403)
         path = request.url.path
         if path.startswith("/api/") and path != "/api/health":
@@ -163,19 +176,8 @@ def create_app(host: str = "127.0.0.1", port: int = 8765, token: Optional[str] =
         out["parameters"] = req.model_dump()
         return out
 
-    @app.get("/{path:path}", include_in_schema=False)
-    def static(path: str):
-        if path.startswith("api/"):
-            raise HTTPException(404, "no such API")
-        if not (web / "index.html").is_file():
-            if path == "":
-                return PlainTextResponse(ABOUT)
-            return JSONResponse({"error": "not found"}, status_code=404)
-        target = (web / (path or "index.html")).resolve()
-        try:
-            target.relative_to(web.resolve())
-        except ValueError:
-            return JSONResponse({"error": "not found"}, status_code=404)
-        return FileResponse(target if target.is_file() else web / "index.html")
+    @app.get("/", include_in_schema=False)
+    def about() -> PlainTextResponse:
+        return PlainTextResponse(ABOUT)
 
     return app, token
