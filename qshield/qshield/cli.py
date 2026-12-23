@@ -8,7 +8,7 @@
     scan            look for quantum-vulnerable and weak cryptography in code
     address         what a Bitcoin address reveals
     p2mr            build a BIP-360 P2MR output from a script tree (JSON)
-    serve           the local web console (127.0.0.1 only unless --allow-remote)
+    serve           the same functions as a local HTTP API (127.0.0.1 only unless --allow-remote)
 """
 
 from __future__ import annotations
@@ -244,13 +244,14 @@ def cmd_serve(args) -> int:
     try:
         import uvicorn
     except ImportError:
-        print("The web console needs the server extra: pip install 'qshield[server]'", file=sys.stderr)
+        print("The local API needs two more packages: pip install \"./qshield[server]\"", file=sys.stderr)
         return 2
     from .server.app import create_app
     app, token = create_app(host=args.host, port=args.port)
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
-    print(f"QShield {__version__}: open http://{shown}:{args.port}/#token={token}")
-    print("The token in that address is required for every request; it changes at each start.")
+    print(f"QShield {__version__}: listening on http://{shown}:{args.port}")
+    print(f"Send this header with every request, it changes at each start:  X-QShield-Token: {token}")
+    print(f"Without it only http://{shown}:{args.port}/api/health answers. Stop with Ctrl+C.")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 
@@ -326,7 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hrp", default="bc")
     p.set_defaults(fn=cmd_p2mr)
 
-    p = sub.add_parser("serve", help="run the local web console")
+    p = sub.add_parser("serve", help="offer the same functions as an HTTP API on this computer")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8788)
     p.add_argument("--allow-remote", action="store_true", help="allow listening on a non-loopback address")

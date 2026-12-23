@@ -1,9 +1,9 @@
-"""The local web console's API.
+"""A local HTTP API over the same functions as the command line, for programs on this computer.
 
 Safety rules, all enforced here and tested in tests/test_server.py:
   * every /api request except /api/health needs the token printed at start-up;
   * the Host header must name this machine (no DNS rebinding);
-  * requests that change something must come from the console's own origin;
+  * a request sent by another website is refused (Origin header);
   * no CORS headers: other websites cannot read the answers;
   * no answer contains a file path or a private key.
 """
@@ -14,19 +14,17 @@ import base64
 import binascii
 import hmac
 import secrets
-from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import __version__, crypto
 from ..native import info as native_info
 from ..keystore import ALGORITHMS, KeyStore, KeyStoreError, WrongPassphrase
 
-WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 MAX_B64 = 2 * 1024 * 1024
 LOOPBACK = {"127.0.0.1", "localhost", "[::1]", "::1"}
 
@@ -129,7 +127,7 @@ def create_app(host: str = "127.0.0.1", port: int = 8788, token: Optional[str] =
     lib = native_info()  # raises NativeCoreUnavailable: the server does not start without the library
     allowed_hosts = {h for h in LOOPBACK} | {host}
     allowed_origins = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]", host)}
-    app = FastAPI(title="QShield local console", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="QShield local API", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -145,7 +143,7 @@ def create_app(host: str = "127.0.0.1", port: int = 8788, token: Optional[str] =
         if path.startswith("/api/") and path != "/api/health":
             given = request.headers.get("x-qshield-token", "")
             if not hmac.compare_digest(given.encode(), token.encode()):
-                return JSONResponse({"error": "missing or wrong token: open the address printed at start-up"}, status_code=401)
+                return JSONResponse({"error": "missing or wrong token: send the X-QShield-Token header printed at start-up"}, status_code=401)
         response: Response = await call_next(request)
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'")
@@ -277,21 +275,5 @@ def create_app(host: str = "127.0.0.1", port: int = 8788, token: Optional[str] =
         return await run_in_threadpool(dualsig.verify, req.algorithm, h(req.xonly), _unb64(req.pqc_public_key, "key"),
                                        h(req.commitment), h(req.sighash), h(req.schnorr_signature),
                                        _unb64(req.pqc_signature, "signature"))
-
-    # ------------------------------------------------------- static files
-    @app.get("/{path:path}", include_in_schema=False)
-    def static(path: str):
-        if path.startswith("api/"):
-            raise HTTPException(404, "no such API")
-        if not WEB_DIR.is_dir():
-            return JSONResponse({"error": "the console files are not installed; the API works"}, status_code=404)
-        target = (WEB_DIR / (path or "index.html")).resolve()
-        try:
-            target.relative_to(WEB_DIR.resolve())
-        except ValueError:
-            raise HTTPException(404, "not found")
-        if not target.is_file():
-            target = WEB_DIR / "index.html"
-        return FileResponse(target)
 
     return app, token

@@ -1,4 +1,4 @@
-"""Builds the native library as part of `pip install` (unless it is already there).
+"""Builds the native library as part of `pip install`, unless one newer than its source is already there.
 
 Set QSHIELD_SKIP_NATIVE_BUILD=1 to install the Python code only; every
 cryptographic call then raises NativeCoreUnavailable with instructions.
@@ -23,10 +23,15 @@ except ImportError:  # pragma: no cover
     bdist_wheel = None
 
 
+def up_to_date(lib: Path) -> bool:
+    sources = [p for p in (HERE / "cpp_core").rglob("*") if p.is_file() and p.suffix in {".cpp", ".hpp", ".h", ".py"}]
+    return lib.is_file() and lib.stat().st_mtime >= max(p.stat().st_mtime for p in sources)
+
+
 class BuildWithNative(build_py):
     def run(self):
         lib = HERE / "qshield" / "_native" / library_name()
-        if not lib.is_file() and os.environ.get("QSHIELD_SKIP_NATIVE_BUILD") != "1":
+        if not up_to_date(lib) and os.environ.get("QSHIELD_SKIP_NATIVE_BUILD") != "1":
             rc = subprocess.call([sys.executable, str(HERE / "cpp_core" / "build_native.py")])
             if rc != 0:
                 raise SystemExit("QShield's native library could not be built (see the message above). "

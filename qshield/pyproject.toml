@@ -28,7 +28,7 @@ qshield = "qshield.cli:main"
 include = ["qshield*"]
 
 [tool.setuptools.package-data]
-qshield = ["_native/*", "conformance/data/*", "web/*", "web/**/*"]
+qshield = ["_native/*", "conformance/data/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
