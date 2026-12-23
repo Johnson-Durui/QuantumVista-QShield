@@ -1,13 +1,12 @@
-"""
-QuantumVista Cloud v4.0 QEC — Almost-Linear-Time Union-Find (UF) Surface Code Decoder
-=====================================================================================
+"""Union-Find decoder for a single syndrome of the surface code (Delfosse and Nickerson, Quantum 5, 595, 2021).
 
-严格实现 Delfosse & Nickerson (Quantum 5, 595, 2021) 提出的近线性时间 O(n α(n)) 表面码解码器，
-因极低硬件延迟成为超导量子实时 FPGA 纠错解码的工业界主流方案：
-  - Stage 1 (Syndrome Validation): 所有奇校验团簇以半边同步生长并由带路径压缩的并查集融合，
-    直至每个团簇要么含偶数个缺陷、要么触及虚拟边界 B；
-  - Stage 2 (Spanning-Forest Peeling): 在验证后的擦除子图上构造生成森林（边界团簇以 B 为根），
-    自叶向根剥离：若当前叶节点伴随式为 1，则将其父边（数据比特）加入修复链并翻转父节点伴随式！
+1. Clusters grow by half an edge per round around every defect and merge when they touch, until each cluster
+   holds an even number of defects or reaches the boundary.
+2. A spanning forest of the grown edges is peeled from the leaves inwards; an edge below a leaf with a defect
+   becomes part of the correction.
+
+Faster than matching in a good implementation, but slightly less accurate. This version is in Python, for
+single shots with all details; the native library has its own for Monte Carlo runs.
 """
 
 from __future__ import annotations
@@ -52,12 +51,11 @@ class _DisjointSet:
 
 
 def decode_graph_union_find(syndrome: np.ndarray, graph: DecodingGraph, num_data: int) -> Dict[str, Any]:
-    """在单侧稳定子解码图上执行 Delfosse-Nickerson Union-Find 解码."""
+    """Decode one kind of check (Z checks find X errors, X checks find Z errors)."""
     t0 = time.perf_counter()
     defects = [int(i) for i in range(len(syndrome)) if int(syndrome[i]) == 1]
     if not defects:
         return {
-            "solver": "union_find_peeling",
             "defects": [],
             "clusters_grown_rounds": 0,
             "erasure_edges": [],
@@ -120,13 +118,13 @@ def decode_graph_union_find(syndrome: np.ndarray, graph: DecodingGraph, num_data
         # Refresh odd roots set
         odd_roots = {dsu.find(r) for r in list(cluster_nodes.keys()) if dsu.is_odd_cluster(dsu.find(r))}
 
-    # Stage 2: Spanning-Forest Peeling Decoder on erasure_adj
+    # Second stage: peel a spanning forest of the grown edges.
     syn_work = [int(syndrome[i]) if i < len(syndrome) else 0 for i in range(total_v)]
     visited = [False] * total_v
     correction = np.zeros(num_data, dtype=np.uint8)
     erasure_qubits = [q for q, st in edge_state.items() if st == 2]
 
-    # Always root components touching boundary AT boundary_node first!
+    # Trees that reach the boundary are rooted there, so that a leftover defect ends on the boundary.
     seed_order = [b_node] + defects
     for root in seed_order:
         if visited[root] or not erasure_adj[root]:
@@ -157,7 +155,6 @@ def decode_graph_union_find(syndrome: np.ndarray, graph: DecodingGraph, num_data
 
     elapsed_us = (time.perf_counter() - t0) * 1e6
     return {
-        "solver": "union_find_peeling",
         "defects": defects,
         "clusters_grown_rounds": rounds,
         "erasure_edges": erasure_qubits,
@@ -171,7 +168,7 @@ def decode_surface_code_union_find(
     z_syndrome: np.ndarray,
     x_syndrome: np.ndarray,
 ) -> Dict[str, Any]:
-    """对 2D 旋转表面码同时执行 Z-伴随式与 X-伴随式的 Union-Find 实时解码."""
+    """Decode both kinds of check, each on its own graph."""
     x_dec = decode_graph_union_find(z_syndrome, code.z_graph, code.num_data)
     z_dec = decode_graph_union_find(x_syndrome, code.x_graph, code.num_data)
     return {

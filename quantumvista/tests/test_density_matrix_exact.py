@@ -147,7 +147,7 @@ def test_mpo_without_truncation_equals_density_matrix():
     z = [float(np.sum(probs * np.where((idx >> q) & 1, -1.0, 1.0))) for q in range(n)]
     assert np.max(np.abs(np.array(mpo["z_expectations"]) - z)) < 1e-10
     assert abs(mpo["purity"] - dm["purity"]) < 1e-6
-    assert mpo["cumulative_truncation_error"] < 1e-12
+    assert mpo["truncated_weight"] < 1e-12
 
 
 def test_gate_code_table_matches_the_engine():

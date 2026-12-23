@@ -63,4 +63,30 @@ inline bool finite(double x) { return std::isfinite(x); }
 // Probability-like parameter in [lo, hi] and finite.
 inline bool prob_ok(double p, double lo = 0.0, double hi = 1.0) { return std::isfinite(p) && p >= lo && p <= hi; }
 
+// SplitMix64 generator (Steele, Lea and Flood, 2014) for Monte Carlo trials.
+// for_trial() hashes the seed and the trial number into the start state. (Starting
+// trial k at seed + k * step would make trial k+1 repeat trial k shifted by one draw.)
+// Results depend on the seed only, not on the number of threads.
+struct SplitMix64 {
+    static constexpr uint64_t kStep = 0x9e3779b97f4a7c15ULL;
+    uint64_t state;
+
+    explicit SplitMix64(uint64_t s) : state(s) {}
+
+    static uint64_t mix(uint64_t z) {
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    }
+
+    static SplitMix64 for_trial(uint64_t seed, uint64_t trial) {
+        return SplitMix64(mix(mix(seed + kStep) ^ ((trial + 1) * 0xd6e8feb86659fd93ULL)));
+    }
+
+    uint64_t next_u64() { return mix(state += kStep); }
+
+    // Uniform in [0, 1) with 53 random bits.
+    double next_double() { return static_cast<double>(next_u64() >> 11) * (1.0 / 9007199254740992.0); }
+};
+
 }  // namespace qv

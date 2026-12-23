@@ -1,16 +1,12 @@
-"""
-QuantumVista — Nanosecond Hardware Scheduler, XY4 Dynamical Decoupling & Virtual-Z Pulse Lowering
-=================================================================================================
+"""Time line and pulse list for a circuit in native gates.
 
-真实超导测控编译器的最后两公里（大多数开源教程完全缺失的核心工业环节）：
-1. 纳秒级物理时序排程与 XY4 动力学解耦 (Dynamical Decoupling, DD):
-   当某颗比特在等待其他慢速双比特纠缠门完成时，处于空闲等待窗口 [t_idle_start, t_idle_end]，
-   极易受低频 1/f 磁通噪声导致 T2 退相位！本调度器自动在长空闲窗口对称插入 `X - Y - X - Y` 自旋回波脉冲序列
-   （逻辑乘积 X*Y*X*Y = +I 恒等操作，但能使环境低频相位误差正负抵消！）。
-2. Virtual-Z 零耗时相位帧追踪与 AWG 微波脉冲下沉 (Pulse Lowering):
-   超导芯片上的 `Rz(theta)` 门**不发射任何物理微波脉冲，耗时严格为 0 ns**！
-   控制系统仅需在 FPGA 本振寄存器中累加相位偏置 `frame_phase[q] -= theta`，
-   并将后续所有 `SX / X` 驱动脉冲的 I/Q 混频相位旋转该角度即可！
+* Every gate gets a start and end time; a gate starts when all its qubits are free.
+* In long idle windows of a qubit an X-Y-X-Y echo sequence (XY4) can be inserted. Its product is the identity
+  up to a global phase, so the ideal circuit does not change.
+* RZ takes no time: it is a change of the reference frame, added to the phase of the later pulses of the qubit.
+
+The pulse list is a description (channel, start, length, amplitude, phase). Nothing here simulates pulses or
+talks to instruments.
 """
 
 from __future__ import annotations
@@ -25,7 +21,7 @@ from ..statevector import GateOp, QuantumCircuit
 
 @dataclass
 class ScheduledInstruction:
-    """带精确纳秒起止时间戳的物理门指令."""
+    """One gate with its start and end time in nanoseconds."""
 
     gate: str
     qubits: Tuple[int, ...]
@@ -39,10 +35,10 @@ class ScheduledInstruction:
 
 @dataclass
 class AwgPulseInstruction:
-    """下沉至测控硬件 AWG 通道的物理微波/耦合脉冲指令."""
+    """One pulse: a rotation about the axis cos(phase) X + sin(phase) Y (of the target, for a two-qubit pulse)."""
 
-    channel: str            # 'd0' (Drive Qubit 0) | 'u_0_1' (Coupler/CR 0->1)
-    pulse_type: str         # 'DRAG_SX' | 'DRAG_X' | 'CR_ECHO_CX' | 'DD_XY4'
+    channel: str            # 'd0' drives qubit 0, 'u_0_1' the pair with control 0 and target 1
+    pulse_type: str         # 'DRAG_SX', 'DRAG_X', 'CR_ECHO_CX' or 'DD_XY4'
     target_qubits: Tuple[int, ...]
     start_ns: float
     duration_ns: float
@@ -57,12 +53,9 @@ def schedule_and_lower_to_pulses(
     enable_dynamical_decoupling: bool = True,
     dd_min_idle_ns: float = 160.0,
 ) -> Dict[str, object]:
-    """
-    将原生门量子线路排程到纳秒时间轴，可选自动注入 XY4 动力学解耦序列，并下沉为物理 AWG 脉冲表。
-    """
+    """Schedule a circuit of native gates, fill long idle windows with XY4 echoes, and list the pulses."""
     n = native_circuit.num_qubits
     qubit_free_ns = [0.0] * n
-    qubit_last_active_ns = [0.0] * n
     qubit_ever_used = [False] * n
 
     timeline: List[ScheduledInstruction] = []
@@ -72,7 +65,6 @@ def schedule_and_lower_to_pulses(
         nonlocal dd_sequences_inserted
         idle = window_end - window_start
         d1q = backend.qubits[q].gate_1q_ns
-        # XY4 需要 4 个单比特脉冲 + 5 段对称自由演化间隙，至少需要 >= max(dd_min_idle_ns, 5 * d1q)
         if not enable_dynamical_decoupling or not qubit_ever_used[q]:
             return
         if idle < max(dd_min_idle_ns, 5.0 * d1q):
@@ -80,7 +72,7 @@ def schedule_and_lower_to_pulses(
 
         free_space = idle - 4.0 * d1q
         tau = free_space / 4.0
-        # 对称分布时刻: start + tau/2, + tau + d1q, ...
+        # Gaps tau/2, tau, tau, tau, tau/2 around the four pulses.
         cursor = window_start + 0.5 * tau
         for dd_gate in ("x", "y", "x", "y"):
             timeline.append(
@@ -133,12 +125,11 @@ def schedule_and_lower_to_pulses(
                 )
             )
             qubit_free_ns[q] = t1
-            qubit_last_active_ns[q] = t1
             qubit_ever_used[q] = True
         else:
             q_ctrl, q_targ = qs[0], qs[1]
             t_sync = max(qubit_free_ns[q_ctrl], qubit_free_ns[q_targ])
-            # 检查等待对齐期间是否存在超长空闲窗口，自动填入 XY4 自旋回波保护！
+            # One of the two qubits may have to wait for the other.
             for q in (q_ctrl, q_targ):
                 if t_sync > qubit_free_ns[q]:
                     maybe_insert_xy4_dd(q, qubit_free_ns[q], t_sync)
@@ -156,20 +147,18 @@ def schedule_and_lower_to_pulses(
             )
             qubit_free_ns[q_ctrl] = t_end
             qubit_free_ns[q_targ] = t_end
-            qubit_last_active_ns[q_ctrl] = t_end
-            qubit_last_active_ns[q_targ] = t_end
             qubit_ever_used[q_ctrl] = True
             qubit_ever_used[q_targ] = True
 
     total_duration_ns = max(qubit_free_ns, default=0.0)
-    # 对尾端提前结束但仍需等待全局统一读出触发的活跃比特同样检查 DD 保护
+    # All qubits are read out together at the end, so an early one waits.
     for q in range(n):
         if qubit_ever_used[q] and total_duration_ns > qubit_free_ns[q]:
             maybe_insert_xy4_dd(q, qubit_free_ns[q], total_duration_ns)
 
     timeline.sort(key=lambda item: (item.start_ns, 0 if item.is_virtual_z else 1))
 
-    # ---- Virtual-Z 帧追踪并生成底层 AWG 脉冲指令序列 ----
+    # RZ becomes a change of the frame: RX(t) RZ(a) = RZ(a) [RX(t) about an axis turned by -a].
     frame_phase = [0.0] * n
     pulses: List[AwgPulseInstruction] = []
     virtual_z_count = 0
@@ -210,7 +199,7 @@ def schedule_and_lower_to_pulses(
                     duration_ns=inst.duration_ns,
                     amplitude=0.28,
                     carrier_freq_ghz=backend.qubits[qt_id].freq_ghz,
-                    iq_phase_rad=round(frame_phase[qc_id] - frame_phase[qt_id], 5),
+                    iq_phase_rad=round(frame_phase[qt_id], 5),
                 )
             )
 

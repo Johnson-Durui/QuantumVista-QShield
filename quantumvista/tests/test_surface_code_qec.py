@@ -1,87 +1,121 @@
-"""
-单元测试：Phase 5 — 2D 旋转表面码 [[d^2, 1, d]] (d=3,5,7) + MWPM 与 Union-Find 解码器
-严格验证：
-1. d = 3, 5, 7 的 CSS 校验矩阵对易性 H_X H_Z^T == 0、逻辑算符反对易性及物理比特数 (17Q / 49Q / 97Q)
-2. d = 3 穷举所有 9 颗比特的 X / Y / Z 单比特错误：MWPM 与 Union-Find 均 100% (27/27) 无损修复！
-3. d = 5 随机注入全部权重 <= 2 的任意双比特 X/Y/Z 错误：MWPM 与 Union-Find 均 100% 无损修复！
-4. d = 3 vs d = 5 vs d = 7 阈值交叉物理验证：
-   - 阈值以下 (p = 0.03): 码距越大逻辑错误率越低 (p_L(d=7) < p_L(d=5) < p_L(d=3) < p)！
-   - 阈值以上 (p = 0.16): 码距越大逻辑错误率反而越高 (p_L(d=5) > p_L(d=3)) -> 真实相变阈值交叉！
-"""
+"""Rotated surface code: layout, guaranteed corrections, and error rates below and above threshold."""
 
-from __future__ import annotations
+import itertools
 
 import numpy as np
+import pytest
 
+from quantumvista.native import NativeError
 from quantumvista.qec import (
     RotatedSurfaceCode,
     evaluate_surface_code_threshold,
-    simulate_3d_spacetime_surface_code,
+    run_phenomenological_study,
     simulate_surface_code_shot,
 )
+from quantumvista.qec.surface_code import get_surface_code
+from quantumvista.simulators.cpp_engine import run_phenomenological_qec_cpp, run_surface_code_monte_carlo_cpp
 
 
-def test_surface_code_d3_d5_d7_lattice_and_exhaustive_d3_recovery():
-    for d, expected_phys in ((3, 17), (5, 49), (7, 97)):
-        code = RotatedSurfaceCode(distance=d)
-        layout = code.lattice_layout_dict()
-        assert layout["total_physical_qubits"] == expected_phys
-        assert layout["num_data_qubits"] == d * d
-        assert layout["num_z_stabilizers"] == (d * d - 1) // 2
-        assert layout["num_x_stabilizers"] == (d * d - 1) // 2
-
-    # Exhaustive test: every single X, Y, Z error on all 9 data qubits of d=3 MUST be 100% healed by BOTH decoders!
-    for q in range(9):
-        for p in ("X", "Y", "Z"):
-            res = simulate_surface_code_shot(distance=3, injected_errors={q: p}, decoder="both")
-            assert res["decoders"]["mwpm"]["logical_preserved"] is True, f"MWPM failed on d=3 {p}@q{q}"
-            assert res["decoders"]["union_find"]["logical_preserved"] is True, f"UF failed on d=3 {p}@q{q}"
+def logical_z(code) -> np.ndarray:
+    row = np.zeros(code.num_data, dtype=np.uint8)
+    row[list(code.logical_z_qubits)] = 1
+    return row
 
 
-def test_surface_code_d5_corrects_all_weight2_errors_and_d7_weight3():
+@pytest.mark.parametrize("d,total", [(3, 17), (5, 49), (7, 97), (9, 161)])
+def test_layout(d, total):
+    layout = RotatedSurfaceCode(distance=d).lattice_layout_dict()
+    assert layout["total_physical_qubits"] == total
+    assert layout["num_data_qubits"] == d * d
+    assert layout["num_z_stabilizers"] == layout["num_x_stabilizers"] == (d * d - 1) // 2
+
+
+def test_distance_3_corrects_every_single_error():
+    for q, pauli in itertools.product(range(9), "XYZ"):
+        decoders = simulate_surface_code_shot(3, {q: pauli})["decoders"]
+        assert decoders["mwpm"]["logical_preserved"] and decoders["union_find"]["logical_preserved"], (q, pauli)
+
+
+def test_distance_5_corrects_every_pair_of_x_errors():
+    for a, b in itertools.combinations(range(25), 2):
+        decoders = simulate_surface_code_shot(5, {a: "X", b: "X"})["decoders"]
+        assert decoders["mwpm"]["logical_preserved"] and decoders["union_find"]["logical_preserved"], (a, b)
+
+
+def test_distance_7_corrects_three_errors_with_matching():
     rng = np.random.default_rng(2026)
-    # d=5 guarantees t=(5-1)//2 = 2 arbitrary errors corrected 100%!
-    for _ in range(40):
-        qs = rng.choice(25, size=2, replace=False)
-        ps = rng.choice(["X", "Y", "Z"], size=2)
-        inj = {int(qs[0]): str(ps[0]), int(qs[1]): str(ps[1])}
-        res = simulate_surface_code_shot(distance=5, injected_errors=inj, decoder="both")
-        assert res["decoders"]["mwpm"]["logical_preserved"] is True
-        assert res["decoders"]["union_find"]["logical_preserved"] is True
-
-    # d=7 guarantees t=(7-1)//2 = 3 arbitrary errors corrected 100% by exact MWPM!
-    for _ in range(25):
-        qs = rng.choice(49, size=3, replace=False)
-        ps = rng.choice(["X", "Y", "Z"], size=3)
-        inj = {int(qs[i]): str(ps[i]) for i in range(3)}
-        res = simulate_surface_code_shot(distance=7, injected_errors=inj, decoder="both")
-        assert res["decoders"]["mwpm"]["logical_preserved"] is True
-        assert res["decoders"]["union_find"]["in_codespace"] is True
+    for _ in range(60):
+        errors = {int(q): str(rng.choice(list("XYZ"))) for q in rng.choice(49, 3, replace=False)}
+        decoders = simulate_surface_code_shot(7, errors)["decoders"]
+        assert decoders["mwpm"]["logical_preserved"], errors
+        assert decoders["union_find"]["in_codespace"], errors
 
 
-def test_surface_code_real_threshold_crossing_d3_vs_d5():
-    th = evaluate_surface_code_threshold(
-        distances=(3, 5),
-        error_rates=(0.03, 0.16),
-        trials_per_point=300,
-        seed=2026,
-    )
-    d3_m = th["curves"]["d3"]["mwpm_logical_error_rate"]
-    d5_m = th["curves"]["d5"]["mwpm_logical_error_rate"]
-    d3_u = th["curves"]["d3"]["union_find_logical_error_rate"]
-    d5_u = th["curves"]["d5"]["union_find_logical_error_rate"]
-
-    # Below threshold (p = 0.03): d=5 strictly suppresses logical errors vs d=3!
-    assert d5_m[0] < d3_m[0]
-    assert d5_u[0] < d3_u[0]
-    # Above threshold (p = 0.16): d=5 degrades faster than d=3 -> authentic threshold phase transition!
-    assert d5_m[1] > d3_m[1]
-    assert d5_u[1] > d3_u[1]
+def test_python_and_native_decoders_see_the_same_failures():
+    """Every error pattern of weight 3 on distance 3 is decoded alike, apart from ties between equal weights."""
+    code = get_surface_code(3)
+    from quantumvista.simulators.cpp_engine import mwpm_decode_cpp
+    for qubits in itertools.combinations(range(9), 3):
+        shot = simulate_surface_code_shot(3, {q: "X" for q in qubits}, "mwpm")
+        weight, _ = mwpm_decode_cpp(code.hz, logical_z(code), (code.hz[:, list(qubits)].sum(axis=1) % 2)[None, :])
+        assert weight[0] == sum(c["weight"] for c in shot["decoders"]["mwpm"]["x_chains"])
 
 
-def test_3d_spacetime_phenomenological_surface_code_filters_measurement_errors():
-    r3 = simulate_3d_spacetime_surface_code(distance=3, rounds=3, data_error_rate=0.01, meas_error_rate=0.02, trials=200, seed=7)
-    r5 = simulate_3d_spacetime_surface_code(distance=5, rounds=5, data_error_rate=0.01, meas_error_rate=0.02, trials=200, seed=7)
-    assert r3["timelike_measurement_errors_filtered"] > 20
-    assert r5["logical_error_rate"] <= r3["logical_error_rate"] + 0.02
-    assert r5["logical_error_rate"] < 0.05
+def test_larger_codes_help_below_threshold_and_hurt_above():
+    curves = evaluate_surface_code_threshold((3, 5, 7), (0.03, 0.16), trials_per_point=20_000)["curves"]
+    for decoder in ("mwpm", "uf"):
+        low, high = ([c["points"][k][f"{decoder}_logical_error_rate"] for c in curves] for k in (0, 1))
+        assert low[0] > low[1] > low[2]
+        assert high[0] < high[1] < high[2]
+
+
+def test_distance_3_error_rate_matches_the_sum_over_all_patterns():
+    """512 error patterns can be added up exactly: the Monte Carlo rate must agree with that sum."""
+    code, p = get_surface_code(3), 0.08
+    from quantumvista.simulators.cpp_engine import mwpm_decode_cpp
+    patterns = (np.arange(512)[:, None] >> np.arange(9) & 1).astype(np.uint8)
+    _, flip = mwpm_decode_cpp(code.hz, logical_z(code), patterns @ code.hz.T % 2)
+    wrong = flip != (patterns @ logical_z(code) % 2).astype(bool)
+    weight = patterns.sum(axis=1)
+    exact = float(np.sum(p ** weight[wrong] * (1 - p) ** (9 - weight[wrong])))
+    n = 200_000
+    rate = run_surface_code_monte_carlo_cpp(code.hz, logical_z(code), p, num_trials=n)["mwpm_logical_error_rate"]
+    assert abs(rate - exact) < 4.5 * (exact * (1 - exact) / n) ** 0.5
+
+
+def test_repeated_measurement_suppresses_errors_with_distance():
+    study = run_phenomenological_study((3, 5, 7), (0.01,), trials_per_point=20_000)
+    rates = [c["points"][0]["logical_error_rate"] for c in study["curves"]]
+    assert rates[0] > rates[1] > rates[2] > 0
+
+
+def test_one_round_without_measurement_errors_is_the_code_capacity_model():
+    code, n = get_surface_code(5), 40_000
+    a = run_phenomenological_qec_cpp(code.hz, logical_z(code), 1, 0.08, 0.0, n)["logical_error_rate_total"]
+    b = run_surface_code_monte_carlo_cpp(code.hz, logical_z(code), 0.08, n)["mwpm_logical_error_rate"]
+    assert abs(a - b) < 4.5 * (2 * b * (1 - b) / n) ** 0.5
+
+
+def test_measurement_errors_alone_never_flip_the_logical_qubit():
+    code = get_surface_code(3)
+    run = run_phenomenological_qec_cpp(code.hz, logical_z(code), 5, 0.0, 0.05, 5000)
+    assert run["failures"] == 0 and run["avg_detection_events"] > 0
+
+
+def test_bad_input_is_refused():
+    code = get_surface_code(3)
+    for bad in (-0.1, 1.5, float("nan")):
+        with pytest.raises(NativeError):
+            run_surface_code_monte_carlo_cpp(code.hz, logical_z(code), bad)
+        with pytest.raises(NativeError):
+            run_phenomenological_qec_cpp(code.hz, logical_z(code), 3, bad, 0.01)
+    with pytest.raises(NativeError):
+        run_surface_code_monte_carlo_cpp(code.hz, logical_z(code), 0.1, num_trials=0)
+    with pytest.raises(NativeError):
+        run_phenomenological_qec_cpp(code.hz, logical_z(code), 0)
+    with pytest.raises(ValueError):
+        simulate_surface_code_shot(3, {9: "X"})
+    with pytest.raises(ValueError):
+        simulate_surface_code_shot(3, {0: "Q"})
+    with pytest.raises(ValueError):
+        simulate_surface_code_shot(4)

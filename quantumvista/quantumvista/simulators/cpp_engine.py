@@ -16,7 +16,7 @@ from __future__ import annotations
 import ctypes
 import math
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -24,7 +24,7 @@ from .. import native as _native
 from ..native import NativeError
 from ..statevector import GateOp, QuantumCircuit, StatevectorSimulator
 
-# Gate codes of statevector_avx2.cpp (also used by the MPS, MPO and density-matrix engines for the
+# Gate codes of cpp_core/qv_gates.h (the MPS, MPO and density-matrix engines use the same codes for the
 # gates they implement).
 GATE_CODE_MAP: Dict[str, int] = {
     "i": 0, "id": 0,
@@ -50,6 +50,8 @@ _DP = ctypes.POINTER(ctypes.c_double)
 _IP = ctypes.POINTER(ctypes.c_int32)
 _U8P = ctypes.POINTER(ctypes.c_uint8)
 _U32P = ctypes.POINTER(ctypes.c_uint32)
+_I64P = ctypes.POINTER(ctypes.c_int64)
+_PAULI_CODE = {"I": 0, "X": 1, "Y": 2, "Z": 3}
 
 
 class _Core:
@@ -77,6 +79,40 @@ def cpp_core_info() -> Dict[str, Any]:
 
 def _check(rc: int, where: str) -> int:
     return _native.check(int(rc), where)
+
+
+def binomial_ci95(hits: int, trials: int) -> List[float]:
+    """95 % Wilson interval of a rate estimated from `hits` out of `trials` independent trials."""
+    if trials < 1:
+        raise ValueError("trials must be positive")
+    z = 1.959963984540054
+    f = hits / trials
+    denom = 1.0 + z * z / trials
+    mid = (f + z * z / (2 * trials)) / denom
+    half = z * math.sqrt(f * (1.0 - f) / trials + z * z / (4.0 * trials * trials)) / denom
+    return [max(0.0, mid - half), min(1.0, mid + half)]
+
+
+def _pauli_terms(num_qubits: int, hamiltonian: Mapping[str, float]) -> Tuple[np.ndarray, np.ndarray]:
+    """Coefficients and code matrix (terms x qubits) of a Pauli sum; character q acts on qubit q."""
+    if not hamiltonian:
+        raise ValueError("the Hamiltonian has no terms")
+    coeffs = np.ascontiguousarray([float(v) for v in hamiltonian.values()], dtype=np.float64)
+    codes = np.zeros((len(hamiltonian), num_qubits), dtype=np.uint8)
+    for k, p_str in enumerate(hamiltonian):
+        s = p_str.upper()
+        if len(s) != num_qubits or any(ch not in _PAULI_CODE for ch in s):
+            raise ValueError(f"{p_str!r} is not a Pauli string on {num_qubits} qubits")
+        codes[k] = [_PAULI_CODE[ch] for ch in s]
+    return coeffs, codes
+
+
+def _checks_and_logical(checks: np.ndarray, logical: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    h = np.ascontiguousarray(checks, dtype=np.uint8)
+    l = np.ascontiguousarray(logical, dtype=np.uint8)
+    if h.ndim != 2 or l.shape[-1] != h.shape[1]:
+        raise ValueError("the check matrix must be (checks x qubits) and the logical operator must cover the same qubits")
+    return h, l
 
 
 def _pack_ops_for_sv(ops: Sequence[GateOp], num_qubits: int) -> Tuple[np.ndarray, ...]:
@@ -305,221 +341,6 @@ def run_mps_tensor_network_cpp(
     }
 
 
-def benchmark_quantum_engines(
-    max_sv_qubits: int = 16,
-    stabilizer_qubits: int = 512,
-    mps_qubits: int = 40,
-) -> Dict[str, Any]:
-    """真实跨引擎算力压测：C++20 AVX2+OpenMP vs Pure Python 态矢 + 512Q 稳定子 + 40Q MPS 张量网络."""
-    sv_scaling: List[Dict[str, Any]] = []
-    py_sim = StatevectorSimulator()
-
-    # Warmup OpenMP thread pool once at n=12 so steady-state timing is accurate
-    if _CORE.lib is not None:
-        _warm = QuantumCircuit(12, name="warmup")
-        _warm.h(0).cx(0, 11)
-        run_statevector_cpp(_warm)
-
-    for n in [6, 8, 10, 12, 14, min(20, max_sv_qubits)]:
-        if n > max_sv_qubits and n != max_sv_qubits:
-            continue
-        qc = QuantumCircuit(n, name=f"bench_{n}q")
-        for q in range(n):
-            qc.h(q)
-            qc.ry(0.37 * (q + 1), q)
-        for q in range(n - 1):
-            qc.cx(q, q + 1)
-        for q in range(n):
-            qc.rz(0.21 * (q + 1), q)
-
-        # Warmup once on small n
-        res_cpp = run_statevector_cpp(qc)
-        t_cpp = max(0.005, float(res_cpp["elapsed_ms"]))
-
-        t_py: Optional[float] = None
-        speedup: Optional[float] = None
-        max_diff: Optional[float] = None
-        if n <= 12:
-            t0 = time.perf_counter()
-            py_res = py_sim.run(qc)
-            t_py = round((time.perf_counter() - t0) * 1000.0, 3)
-            speedup = round(t_py / t_cpp, 1)
-            py_re = np.array([a.real for a in py_res.statevector], dtype=np.float64)
-            py_im = np.array([a.imag for a in py_res.statevector], dtype=np.float64)
-            max_diff = float(f"{max(np.max(np.abs(res_cpp['re'] - py_re)), np.max(np.abs(res_cpp['im'] - py_im))):.3e}")
-
-        sv_scaling.append({
-            "qubits": n,
-            "amplitudes": 1 << n,
-            "cpp20_ms": round(t_cpp, 3),
-            "python_ms": t_py,
-            "speedup_vs_python": speedup,
-            "max_abs_err": max_diff,
-        })
-
-    # 2. 512-Qubit Bit-Packed Stabilizer GHZ Cat State
-    stab_ops: List[Tuple[str, int, int]] = [("h", 0, -1)]
-    for q in range(stabilizer_qubits - 1):
-        stab_ops.append(("cx", q, q + 1))
-    stab_ops.extend([("measure", 0, -1), ("measure", stabilizer_qubits // 2, -1), ("measure", stabilizer_qubits - 1, -1)])
-    stab_res = run_stabilizer_shots_cpp(stabilizer_qubits, stab_ops, shots=256, seed=2026)
-    smp = stab_res["samples"]
-    ghz_parity_ok = float(np.mean((smp[:, 0] == smp[:, 1]) & (smp[:, 1] == smp[:, 2])))
-
-    # 3. 40-Qubit Non-Clifford QAOA/Brickwork MPS Tensor Network
-    mps_ops: List[Tuple[str, int, int, float]] = [("h", q, -1, 0.0) for q in range(mps_qubits)]
-    for layer in range(3):
-        for q in range(layer % 2, mps_qubits - 1, 2):
-            mps_ops.append(("rzz", q, q + 1, 0.42 + 0.05 * layer))
-        for q in range(mps_qubits):
-            mps_ops.append(("rx", q, -1, 0.65))
-    mps_res = run_mps_tensor_network_cpp(mps_qubits, mps_ops, chi_max=16)
-
-    return {
-        "core_info": cpp_core_info(),
-        "statevector_scaling": sv_scaling,
-        "stabilizer_benchmark": {
-            "qubits": stabilizer_qubits,
-            "shots": 256,
-            "elapsed_ms": stab_res["elapsed_ms"],
-            "ghz_triple_correlation": ghz_parity_ok,
-            "engine": stab_res["engine"],
-        },
-        "mps_benchmark": {
-            "qubits": mps_qubits,
-            "chi_max": 16,
-            "layers": 3,
-            "elapsed_ms": mps_res["elapsed_ms"],
-            "max_entanglement_entropy_bits": mps_res["max_entanglement_entropy_bits"],
-            "truncation_fidelity_bound": mps_res["truncation_fidelity_bound"],
-            "bond_entanglement_entropy_bits": mps_res["bond_entanglement_entropy_bits"],
-            "z_expectations": mps_res["z_expectations"],
-        },
-    }
-
-
-def benchmark_pqc_ntt_cpp(num_polys: int = 4000, seed: int = 2026) -> Dict[str, Any]:
-    """
-    Benchmark C++20 OpenMP FIPS 203 (ML-KEM q=3329) & FIPS 204 (ML-DSA q=8380417)
-    batch NTT polynomial multiplications vs pure Python reference, asserting 0 integer error!
-    """
-    from ..security.ml_dsa import inv_ntt_dsa, ntt_dsa, poly_mul_ntt_dsa
-    from ..security.ml_kem import inv_ntt, multiply_ntts, ntt
-
-
-    rng = np.random.default_rng(seed)
-    c_i32_p = ctypes.POINTER(ctypes.c_int32)
-
-    # 1. ML-KEM (q = 3329)
-    a_kem = np.ascontiguousarray(rng.integers(0, 3329, size=(num_polys, 256), dtype=np.int32))
-    b_kem = np.ascontiguousarray(rng.integers(0, 3329, size=(num_polys, 256), dtype=np.int32))
-    out_kem = np.empty_like(a_kem)
-
-    # Warmup
-    _CORE.lib.qv_mlkem_batch_poly_mul(64, a_kem.ctypes.data_as(c_i32_p), b_kem.ctypes.data_as(c_i32_p), out_kem.ctypes.data_as(c_i32_p))
-    t0 = time.perf_counter()
-    rc1 = _CORE.lib.qv_mlkem_batch_poly_mul(num_polys, a_kem.ctypes.data_as(c_i32_p), b_kem.ctypes.data_as(c_i32_p), out_kem.ctypes.data_as(c_i32_p))
-    t_kem_cpp_ms = max(0.005, (time.perf_counter() - t0) * 1000.0)
-    if rc1 != 0:
-        raise RuntimeError(f"qv_mlkem_batch_poly_mul failed rc={rc1}")
-
-    # Verify exact integer parity on first 20 polynomials & time pure Python
-    n_py = min(20, num_polys)
-    t_p0 = time.perf_counter()
-    kem_exact = True
-    for idx in range(n_py):
-        ref = inv_ntt(multiply_ntts(ntt(a_kem[idx].tolist()), ntt(b_kem[idx].tolist())))
-        if ref != out_kem[idx].tolist():
-            kem_exact = False
-    t_kem_py_est_ms = (time.perf_counter() - t_p0) * 1000.0 * (num_polys / n_py)
-
-    # 2. ML-DSA (q = 8380417)
-    a_dsa = np.ascontiguousarray(rng.integers(0, 8380417, size=(num_polys, 256), dtype=np.int32))
-    b_dsa = np.ascontiguousarray(rng.integers(0, 8380417, size=(num_polys, 256), dtype=np.int32))
-    out_dsa = np.empty_like(a_dsa)
-
-    _CORE.lib.qv_mldsa_batch_poly_mul(64, a_dsa.ctypes.data_as(c_i32_p), b_dsa.ctypes.data_as(c_i32_p), out_dsa.ctypes.data_as(c_i32_p))
-    t1 = time.perf_counter()
-    rc2 = _CORE.lib.qv_mldsa_batch_poly_mul(num_polys, a_dsa.ctypes.data_as(c_i32_p), b_dsa.ctypes.data_as(c_i32_p), out_dsa.ctypes.data_as(c_i32_p))
-    t_dsa_cpp_ms = max(0.005, (time.perf_counter() - t1) * 1000.0)
-    if rc2 != 0:
-        raise RuntimeError(f"qv_mldsa_batch_poly_mul failed rc={rc2}")
-
-    t_p1 = time.perf_counter()
-    dsa_exact = True
-    for idx in range(n_py):
-        ref_d = inv_ntt_dsa(poly_mul_ntt_dsa(ntt_dsa(a_dsa[idx].tolist()), ntt_dsa(b_dsa[idx].tolist())))
-        if ref_d != out_dsa[idx].tolist():
-            dsa_exact = False
-    t_dsa_py_est_ms = (time.perf_counter() - t_p1) * 1000.0 * (num_polys / n_py)
-
-    return {
-        "num_poly_muls": num_polys,
-        "ml_kem_q3329": {
-            "exact_integer_match": kem_exact,
-            "cpp20_ms": round(t_kem_cpp_ms, 3),
-            "python_est_ms": round(t_kem_py_est_ms, 2),
-            "speedup_vs_python": round(t_kem_py_est_ms / t_kem_cpp_ms, 1),
-            "throughput_poly_muls_per_sec": int(round(num_polys / (t_kem_cpp_ms / 1000.0))),
-        },
-        "ml_dsa_q8380417": {
-            "exact_integer_match": dsa_exact,
-            "cpp20_ms": round(t_dsa_cpp_ms, 3),
-            "python_est_ms": round(t_dsa_py_est_ms, 2),
-            "speedup_vs_python": round(t_dsa_py_est_ms / t_dsa_cpp_ms, 1),
-            "throughput_poly_muls_per_sec": int(round(num_polys / (t_dsa_cpp_ms / 1000.0))),
-        },
-    }
-
-
-def run_surface_code_monte_carlo_cpp(
-    hz_mat: np.ndarray,
-    logical_z: np.ndarray,
-    p_error: float,
-    num_trials: int = 5000,
-    seed: int = 2026,
-) -> Dict[str, Any]:
-    """Run OpenMP-parallel C++20 Rotated Surface Code Monte Carlo (Exact MWPM + Union-Find)."""
-    hz_c = np.ascontiguousarray(hz_mat, dtype=np.uint8)
-    lz_c = np.ascontiguousarray(logical_z, dtype=np.uint8)
-    num_z_stabs, num_data = hz_c.shape
-
-    m_fails = ctypes.c_int32(0)
-    u_fails = ctypes.c_int32(0)
-    m_us = ctypes.c_double(0.0)
-    u_us = ctypes.c_double(0.0)
-
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_surface_code_monte_carlo(
-        int(num_data),
-        int(num_z_stabs),
-        hz_c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        lz_c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        float(p_error),
-        int(num_trials),
-        int(seed),
-        ctypes.byref(m_fails),
-        ctypes.byref(u_fails),
-        ctypes.byref(m_us),
-        ctypes.byref(u_us),
-    )
-    wall_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_surface_code_monte_carlo failed rc={rc}")
-
-    return {
-        "engine": "cpp20_openmp_surface_qec",
-        "num_trials": num_trials,
-        "p_error": p_error,
-        "wall_ms": round(wall_ms, 3),
-        "trials_per_sec": int(round(num_trials / max(1e-6, wall_ms / 1000.0))),
-        "mwpm_logical_error_rate": round(int(m_fails.value) / num_trials, 6),
-        "uf_logical_error_rate": round(int(u_fails.value) / num_trials, 6),
-        "mwpm_avg_decode_us": round(float(m_us.value), 3),
-        "uf_avg_decode_us": round(float(u_us.value), 3),
-    }
-
-
 def run_density_matrix_cpp(
     circuit: QuantumCircuit,
     p_depol_1q: float = 0.001,
@@ -591,7 +412,46 @@ def run_density_matrix_cpp(
     }
 
 
-def run_spacetime_qec_cpp(
+def run_surface_code_monte_carlo_cpp(
+    hz_mat: np.ndarray,
+    logical_z: np.ndarray,
+    p_error: float,
+    num_trials: int = 5000,
+    seed: int = 2026,
+) -> Dict[str, Any]:
+    """Logical error rate of a surface code under independent X errors with perfect syndrome measurement.
+
+    Both decoders see the same errors: exact minimum-weight perfect matching (`mwpm_*`) and Union-Find (`uf_*`).
+    `hz_mat` is the (checks x qubits) matrix, at most two ones per column.
+    """
+    h, l = _checks_and_logical(hz_mat, logical_z)
+    m_fails, u_fails = ctypes.c_int32(0), ctypes.c_int32(0)
+    m_us, u_us = ctypes.c_double(0.0), ctypes.c_double(0.0)
+    t0 = time.perf_counter()
+    _check(_CORE.lib.qv_surface_code_monte_carlo(
+        int(h.shape[1]), int(h.shape[0]), h.ctypes.data_as(_U8P), l.ctypes.data_as(_U8P), float(p_error),
+        int(num_trials), int(seed), ctypes.byref(m_fails), ctypes.byref(u_fails), ctypes.byref(m_us),
+        ctypes.byref(u_us),
+    ), "qv_surface_code_monte_carlo")
+    wall_ms = (time.perf_counter() - t0) * 1000.0
+    return {
+        "engine": "native_surface_code_monte_carlo",
+        "noise_model": "code capacity: independent X errors, perfect syndrome measurement",
+        "num_trials": int(num_trials),
+        "p_error": float(p_error),
+        "mwpm_failures": int(m_fails.value),
+        "uf_failures": int(u_fails.value),
+        "mwpm_logical_error_rate": int(m_fails.value) / num_trials,
+        "uf_logical_error_rate": int(u_fails.value) / num_trials,
+        "mwpm_ci95": binomial_ci95(int(m_fails.value), num_trials),
+        "uf_ci95": binomial_ci95(int(u_fails.value), num_trials),
+        "mwpm_avg_decode_us": round(float(m_us.value), 3),
+        "uf_avg_decode_us": round(float(u_us.value), 3),
+        "elapsed_ms": round(wall_ms, 3),
+    }
+
+
+def run_phenomenological_qec_cpp(
     hz_mat: np.ndarray,
     logical_z: np.ndarray,
     rounds: int = 3,
@@ -600,83 +460,85 @@ def run_spacetime_qec_cpp(
     num_trials: int = 4000,
     seed: int = 2026,
 ) -> Dict[str, Any]:
-    """C++20 OpenMP 3D Phenomenological Multi-Round Surface Code Monte Carlo Decoder."""
-    hz_c = np.ascontiguousarray(hz_mat, dtype=np.uint8)
-    lz_c = np.ascontiguousarray(logical_z, dtype=np.uint8)
-    n_stabs, n_data = hz_c.shape
+    """Logical error rate of a surface code whose syndrome is measured `rounds` times with errors.
 
+    Phenomenological noise: per round every qubit gets an X error with probability `p_data` and every check
+    outcome is wrong with probability `p_meas`; a last perfect round closes the history. No gates are modelled,
+    so this is not circuit-level noise. Decoder: exact minimum-weight perfect matching in space and time.
+    """
+    h, l = _checks_and_logical(hz_mat, logical_z)
     fails = ctypes.c_int32(0)
-    avg_def = ctypes.c_double(0.0)
-    avg_us = ctypes.c_double(0.0)
+    avg_def, avg_us = ctypes.c_double(0.0), ctypes.c_double(0.0)
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_spacetime_qec_monte_carlo(
-        int(n_data), int(n_stabs),
-        hz_c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        lz_c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        int(rounds), float(p_data), float(p_meas), int(num_trials), int(seed),
-        ctypes.byref(fails), ctypes.byref(avg_def), ctypes.byref(avg_us),
-    )
+    _check(_CORE.lib.qv_phenomenological_qec_monte_carlo(
+        int(h.shape[1]), int(h.shape[0]), h.ctypes.data_as(_U8P), l.ctypes.data_as(_U8P), int(rounds),
+        float(p_data), float(p_meas), int(num_trials), int(seed), ctypes.byref(fails), ctypes.byref(avg_def),
+        ctypes.byref(avg_us),
+    ), "qv_phenomenological_qec_monte_carlo")
     wall_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_spacetime_qec_monte_carlo failed rc={rc}")
-    ler = int(fails.value) / max(1, num_trials)
-    ler_rd = 1.0 - (1.0 - min(0.99999, ler)) ** (1.0 / max(1, rounds))
+    rate = int(fails.value) / num_trials
+    # A round flips the logical bit with probability q: rate = (1 - (1 - 2q)^rounds) / 2.
+    per_round = 0.5 * (1.0 - (1.0 - 2.0 * rate) ** (1.0 / rounds)) if rate < 0.5 else 0.5
     return {
-        "engine": "cpp20_openmp_3d_spacetime_mwpm",
-        "rounds": rounds,
-        "p_data": p_data,
-        "p_meas": p_meas,
-        "num_trials": num_trials,
-        "wall_ms": round(wall_ms, 3),
-        "trials_per_sec": int(round(num_trials / max(1e-6, wall_ms / 1000.0))),
-        "logical_error_rate_total": round(ler, 6),
-        "logical_error_rate_per_round": round(ler_rd, 6),
-        "avg_spacetime_defects": round(float(avg_def.value), 3),
+        "engine": "native_phenomenological_qec",
+        "noise_model": "phenomenological: data and measurement errors, no gate errors",
+        "rounds": int(rounds),
+        "p_data": float(p_data),
+        "p_meas": float(p_meas),
+        "num_trials": int(num_trials),
+        "failures": int(fails.value),
+        "logical_error_rate_total": rate,
+        "logical_error_rate_ci95": binomial_ci95(int(fails.value), num_trials),
+        "logical_error_rate_per_round": per_round,
+        "avg_detection_events": round(float(avg_def.value), 3),
         "avg_decode_us": round(float(avg_us.value), 3),
+        "elapsed_ms": round(wall_ms, 3),
     }
 
 
-def run_circuit_level_qec_cpp(
+def mwpm_decode_cpp(
     hz_mat: np.ndarray,
     logical_z: np.ndarray,
-    rounds: int = 3,
-    p_phys: float = 0.005,
-    num_trials: int = 4000,
-    seed: int = 2026,
-) -> Dict[str, Any]:
-    """C++20 OpenMP 3D Circuit-Level 15-Pauli Depolarizing CNOT + Reset + Meas QEC Decoder."""
-    hz_c = np.ascontiguousarray(hz_mat, dtype=np.uint8)
-    lz_c = np.ascontiguousarray(logical_z, dtype=np.uint8)
-    n_stabs, n_data = hz_c.shape
+    events: np.ndarray,
+    w_space: float = 1.0,
+    w_time: float = 1.0,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Decode given detection events with exact minimum-weight perfect matching.
 
-    fails = ctypes.c_int32(0)
-    avg_def = ctypes.c_double(0.0)
-    avg_us = ctypes.c_double(0.0)
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_circuit_level_qec_monte_carlo(
-        int(n_data), int(n_stabs),
-        hz_c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        lz_c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        int(rounds), float(p_phys), int(num_trials), int(seed),
-        ctypes.byref(fails), ctypes.byref(avg_def), ctypes.byref(avg_us),
-    )
-    wall_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_circuit_level_qec_monte_carlo failed rc={rc}")
-    ler = int(fails.value) / max(1, num_trials)
-    ler_rd = 1.0 - (1.0 - min(0.99999, ler)) ** (1.0 / max(1, rounds))
-    return {
-        "engine": "cpp20_openmp_circuit_level_mwpm",
-        "rounds": rounds,
-        "p_phys": p_phys,
-        "num_trials": num_trials,
-        "wall_ms": round(wall_ms, 3),
-        "trials_per_sec": int(round(num_trials / max(1e-6, wall_ms / 1000.0))),
-        "logical_error_rate_total": round(ler, 6),
-        "logical_error_rate_per_round": round(ler_rd, 6),
-        "avg_spacetime_defects": round(float(avg_def.value), 3),
-        "avg_decode_us": round(float(avg_us.value), 3),
-    }
+    `events` has shape (shots, layers, checks) or (shots, checks) for a single round. Returns, per shot, the
+    weight of the best correction (w_space per qubit, w_time per repeated wrong measurement) and whether it
+    flips the logical operator.
+    """
+    h, l = _checks_and_logical(hz_mat, logical_z)
+    ev = np.ascontiguousarray(events, dtype=np.uint8)
+    if ev.ndim == 2:
+        ev = ev[:, None, :]
+    if ev.ndim != 3 or ev.shape[2] != h.shape[0]:
+        raise ValueError(f"events must have shape (shots, layers, {h.shape[0]})")
+    weight = np.zeros(ev.shape[0], dtype=np.float64)
+    flip = np.zeros(ev.shape[0], dtype=np.uint8)
+    _check(_CORE.lib.qv_mwpm_decode(
+        int(h.shape[1]), int(h.shape[0]), h.ctypes.data_as(_U8P), l.ctypes.data_as(_U8P), int(ev.shape[1]),
+        float(w_space), float(w_time), ev.ctypes.data_as(_U8P), int(ev.shape[0]), weight.ctypes.data_as(_DP),
+        flip.ctypes.data_as(_U8P),
+    ), "qv_mwpm_decode")
+    return weight, flip.astype(bool)
+
+
+def min_cost_perfect_matching_cpp(cost: np.ndarray) -> Tuple[List[int], int]:
+    """Minimum-cost perfect matching of a complete graph with a symmetric matrix of non-negative integer costs.
+
+    Returns (partner of every vertex, total cost). Edmonds' blossom algorithm, exact, 2 to 512 vertices.
+    """
+    c = np.ascontiguousarray(cost, dtype=np.int64)
+    if c.ndim != 2 or c.shape[0] != c.shape[1]:
+        raise ValueError("cost must be a square matrix")
+    n = int(c.shape[0])
+    partner = np.zeros(n, dtype=np.int32)
+    total = ctypes.c_int64(0)
+    _check(_CORE.lib.qv_min_cost_perfect_matching(n, c.ctypes.data_as(_I64P), partner.ctypes.data_as(_IP),
+                                                  ctypes.byref(total)), "qv_min_cost_perfect_matching")
+    return [int(v) for v in partner], int(total.value)
 
 
 def run_qldpc_bposd_cpp(
@@ -688,95 +550,111 @@ def run_qldpc_bposd_cpp(
     num_trials: int = 1000,
     seed: int = 2026,
 ) -> Dict[str, Any]:
-    """C++20 OpenMP Normalized Min-Sum BP + OSD-1 Decoder for Quantum LDPC Codes (IBM Gross Code)."""
-    hc = np.ascontiguousarray(h_mat, dtype=np.uint8)
-    lc = np.ascontiguousarray(l_mat, dtype=np.uint8)
-    n_checks, n_vars = hc.shape
-    n_log = lc.shape[0]
+    """Logical error rate of a quantum LDPC code (up to 300 qubits) under independent X errors, perfect syndrome.
 
-    fails = ctypes.c_int32(0)
-    bp_conv = ctypes.c_int32(0)
+    Decoder: min-sum belief propagation and, when that misses the syndrome and `enable_osd`, ordered statistics
+    decoding with a combination sweep. A trial fails if any of the logical operators in `l_mat` ends up flipped.
+    """
+    h = np.ascontiguousarray(h_mat, dtype=np.uint8)
+    l = np.ascontiguousarray(l_mat, dtype=np.uint8)
+    if h.ndim != 2 or l.ndim != 2 or l.shape[1] != h.shape[1]:
+        raise ValueError("h_mat must be (checks x qubits) and l_mat (logical operators x qubits)")
+    fails, decoded, bp_ok = ctypes.c_int32(0), ctypes.c_int32(0), ctypes.c_int32(0)
     avg_us = ctypes.c_double(0.0)
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_qldpc_bposd_monte_carlo(
-        int(n_checks), int(n_vars), int(n_log),
-        hc.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        lc.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        float(p_error), int(max_bp_iters), 1 if enable_osd else 0,
-        int(num_trials), int(seed),
-        ctypes.byref(fails), ctypes.byref(bp_conv), ctypes.byref(avg_us),
-    )
+    _check(_CORE.lib.qv_qldpc_bposd_monte_carlo(
+        int(h.shape[0]), int(h.shape[1]), int(l.shape[0]), h.ctypes.data_as(_U8P), l.ctypes.data_as(_U8P),
+        float(p_error), int(max_bp_iters), 1 if enable_osd else 0, int(num_trials), int(seed),
+        ctypes.byref(fails), ctypes.byref(decoded), ctypes.byref(bp_ok), ctypes.byref(avg_us),
+    ), "qv_qldpc_bposd_monte_carlo")
     wall_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_qldpc_bposd_monte_carlo failed rc={rc}")
     return {
-        "engine": "cpp20_openmp_minsum_bp_osd1" if enable_osd else "cpp20_openmp_minsum_bp_only",
-        "num_trials": num_trials,
-        "p_error": p_error,
-        "wall_ms": round(wall_ms, 3),
-        "trials_per_sec": int(round(num_trials / max(1e-6, wall_ms / 1000.0))),
-        "logical_block_error_rate": round(int(fails.value) / max(1, num_trials), 6),
-        "bp_convergence_rate": round(int(bp_conv.value) / max(1, num_trials), 5),
+        "engine": "native_qldpc_bp_osd" if enable_osd else "native_qldpc_bp",
+        "noise_model": "code capacity: independent X errors, perfect syndrome measurement",
+        "num_trials": int(num_trials),
+        "p_error": float(p_error),
+        "failures": int(fails.value),
+        "logical_block_error_rate": int(fails.value) / num_trials,
+        "logical_block_error_rate_ci95": binomial_ci95(int(fails.value), num_trials),
+        "decoded_trials": int(decoded.value),
+        "bp_converged": int(bp_ok.value),
+        "bp_convergence_rate": int(bp_ok.value) / decoded.value if decoded.value else None,
         "avg_decode_us": round(float(avg_us.value), 3),
+        "elapsed_ms": round(wall_ms, 3),
     }
+
+
+def _ansatz_params(num_qubits: int, num_layers: int, use_rz: bool) -> int:
+    return num_layers * (2 * num_qubits if use_rz else num_qubits) + num_qubits
+
+
+def vqe_energy_and_gradient_cpp(
+    num_qubits: int,
+    pauli_hamiltonian: Mapping[str, float],
+    params: Sequence[float],
+    num_layers: int = 3,
+    use_rz: bool = False,
+) -> Tuple[float, np.ndarray]:
+    """Energy of the VQE ansatz at `params` and its gradient by the parameter-shift rule (no sampling)."""
+    coeffs, codes = _pauli_terms(num_qubits, pauli_hamiltonian)
+    x = np.ascontiguousarray(params, dtype=np.float64)
+    if x.shape != (_ansatz_params(num_qubits, num_layers, use_rz),):
+        raise ValueError(f"the ansatz has {_ansatz_params(num_qubits, num_layers, use_rz)} parameters, got {x.shape}")
+    energy = ctypes.c_double(0.0)
+    grad = np.zeros_like(x)
+    _check(_CORE.lib.qv_vqa_energy_and_grad(
+        int(num_qubits), int(num_layers), 1 if use_rz else 0, x.ctypes.data_as(_DP), len(coeffs),
+        coeffs.ctypes.data_as(_DP), codes.ctypes.data_as(_U8P), ctypes.byref(energy), grad.ctypes.data_as(_DP),
+    ), "qv_vqa_energy_and_grad")
+    return float(energy.value), grad
 
 
 def run_vqa_vqe_adam_cpp(
     num_qubits: int,
-    pauli_hamiltonian: Dict[str, float],
+    pauli_hamiltonian: Mapping[str, float],
     num_layers: int = 3,
     use_rz: bool = False,
     learning_rate: float = 0.08,
     max_iters: int = 120,
     seed: int = 2026,
 ) -> Dict[str, Any]:
-    """
-    Run C++20 OpenMP Parallel Parameter-Shift VQE + Adam optimizer on an arbitrary multi-term
-    Pauli Hamiltonian (e.g., 8Q-10Q Transverse-Field Ising Model or Molecular Hamiltonian).
-    """
-    p_map = {"I": 0, "X": 1, "Y": 2, "Z": 3}
-    terms = [(k, float(v)) for k, v in pauli_hamiltonian.items() if abs(float(v)) > 1e-12]
-    n_terms = len(terms)
-    coeffs = np.ascontiguousarray([v for _, v in terms], dtype=np.float64)
-    p_codes = np.zeros((n_terms, num_qubits), dtype=np.uint8)
-    for t_idx, (p_str, _) in enumerate(terms):
-        # Match QuantumVista convention: string index 0 -> q0 (LSB)
-        for q, ch in enumerate(p_str):
-            p_codes[t_idx, q] = p_map[ch.upper()]
+    """Variational quantum eigensolver on an exact state vector (1 to 14 qubits).
 
-    n_params = num_layers * (2 * num_qubits if use_rz else num_qubits) + num_qubits
-    rng = np.random.default_rng(seed)
-    params = np.ascontiguousarray(rng.uniform(-0.35, 0.35, size=n_params), dtype=np.float64)
-    hist = np.zeros(max_iters, dtype=np.float64)
+    Layers of RY (and RZ) rotations with CZ gates between neighbours, exact energies, parameter-shift gradients,
+    Adam. `optimized_energy` is an upper bound on the ground energy; compare it with an exact value
+    (`run_lanczos_pauli_cpp`) to see how good it is.
+    """
+    coeffs, codes = _pauli_terms(num_qubits, pauli_hamiltonian)
+    n_params = _ansatz_params(num_qubits, num_layers, use_rz)
+    if max_iters < 1:
+        raise ValueError("max_iters must be positive")
+    params = np.random.default_rng(seed).uniform(-0.35, 0.35, size=n_params)
+    hist = np.zeros(int(max_iters), dtype=np.float64)
     best_e = ctypes.c_double(0.0)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    c_u8_p = ctypes.POINTER(ctypes.c_uint8)
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_vqa_optimize_vqe_adam(
-        int(num_qubits), int(num_layers), 1 if use_rz else 0,
-        int(n_terms), coeffs.ctypes.data_as(c_dbl_p), p_codes.ctypes.data_as(c_u8_p),
-        float(learning_rate), int(max_iters),
-        params.ctypes.data_as(c_dbl_p), hist.ctypes.data_as(c_dbl_p), ctypes.byref(best_e),
-    )
+    _check(_CORE.lib.qv_vqa_optimize_vqe_adam(
+        int(num_qubits), int(num_layers), 1 if use_rz else 0, len(coeffs), coeffs.ctypes.data_as(_DP),
+        codes.ctypes.data_as(_U8P), float(learning_rate), int(max_iters), params.ctypes.data_as(_DP),
+        hist.ctypes.data_as(_DP), ctypes.byref(best_e),
+    ), "qv_vqa_optimize_vqe_adam")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_vqa_optimize_vqe_adam failed rc={rc}")
-    total_circuits = max_iters * (1 + 2 * n_params)
     return {
-        "engine": "cpp20_openmp_parameter_shift_vqe_adam",
+        "engine": "native_vqe_parameter_shift_adam",
         "num_qubits": num_qubits,
         "num_layers": num_layers,
         "num_params": n_params,
-        "num_pauli_terms": n_terms,
+        "num_pauli_terms": len(coeffs),
         "max_iters": max_iters,
-        "total_circuits_evaluated": total_circuits,
+        "energy_evaluations": max_iters * (1 + 2 * n_params) + 1,
+        "initial_energy": float(hist[0]),
+        "optimized_energy": float(best_e.value),
+        "energy_history": hist.tolist(),
+        "parameters": params.tolist(),
         "elapsed_ms": round(elapsed_ms, 3),
-        "circuits_per_sec": int(round(total_circuits / max(1e-6, elapsed_ms / 1000.0))),
-        "initial_energy": round(float(hist[0]), 6),
-        "optimized_energy": round(float(best_e.value), 6),
-        "energy_history": np.round(hist, 6).tolist(),
     }
+
+
+_MPO_GATES = frozenset({"x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "rx", "ry", "rz", "cx", "cz", "rzz"})
 
 
 def run_mpo_noisy_cpp(
@@ -790,268 +668,56 @@ def run_mpo_noisy_cpp(
     gate_1q_ns: float = 25.0,
     gate_2q_ns: float = 120.0,
 ) -> Dict[str, Any]:
-    """Run C++20 Noisy Matrix Product Operator (MPO / MPDO) Tensor-Network Simulator.
-    Breaks the 10-qubit exact density-matrix exponential memory wall to simulate 20-40+
-    noisy qubits with exact depolarizing + T1/T2 Kraus channels and Jacobi SVD truncation.
+    """Noisy one-dimensional circuit as a matrix product operator (2 to 128 qubits, bond dimension <= chi_max).
+
+    Same noise as `run_density_matrix_cpp`. `ops`: [(gate, (q0,) or (q0, q1), angle), ...] with neighbouring
+    qubits for cx, cz, rzz. The result is exact while `truncated_weight` is 0; otherwise it is an approximation
+    and should be compared with a larger `chi_max`.
     """
-    code_map = {
-        "x": 1, "y": 2, "z": 3, "h": 4, "s": 5, "sdg": 6, "t": 7, "tdg": 8, "sx": 9,
-        "rx": 10, "ry": 11, "rz": 12, "cx": 20, "cz": 21, "rzz": 24,
-    }
     m = len(ops)
     op_codes = np.zeros(m, dtype=np.int32)
     q0 = np.zeros(m, dtype=np.int32)
     q1 = np.full(m, -1, dtype=np.int32)
     thetas = np.zeros(m, dtype=np.float64)
     for idx, (nm, qs, ang) in enumerate(ops):
-        op_codes[idx] = code_map[nm.lower()]
+        if nm.lower() not in _MPO_GATES:
+            raise ValueError(f"gate {idx}: the MPO engine does not support {nm!r}")
+        op_codes[idx] = GATE_CODE_MAP[nm.lower()]
         q0[idx] = int(qs[0])
         q1[idx] = int(qs[1]) if len(qs) > 1 else -1
         thetas[idx] = float(ang)
+    if num_qubits < 2:
+        raise ValueError("the MPO engine needs at least 2 qubits")
 
     out_z = np.zeros(num_qubits, dtype=np.float64)
     out_zz = np.zeros(num_qubits - 1, dtype=np.float64)
-    out_ent = np.zeros(num_qubits - 1, dtype=np.float64)
     out_dims = np.zeros(num_qubits - 1, dtype=np.int32)
-    out_tr = ctypes.c_double(0.0)
-    out_pur = ctypes.c_double(0.0)
-    out_trunc = ctypes.c_double(0.0)
-
-    c_i32_p = ctypes.POINTER(ctypes.c_int32)
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
+    trace, purity, cut = ctypes.c_double(0.0), ctypes.c_double(0.0), ctypes.c_double(0.0)
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_mpo_run_noisy_circuit(
-        int(num_qubits), int(chi_max),
-        op_codes.ctypes.data_as(c_i32_p),
-        q0.ctypes.data_as(c_i32_p),
-        q1.ctypes.data_as(c_i32_p),
-        thetas.ctypes.data_as(c_dbl_p),
-        int(m),
-        float(p_depol_1q), float(p_depol_2q),
-        float(t1_us), float(t2_us),
-        float(gate_1q_ns), float(gate_2q_ns),
-        out_z.ctypes.data_as(c_dbl_p),
-        out_zz.ctypes.data_as(c_dbl_p),
-        out_ent.ctypes.data_as(c_dbl_p),
-        out_dims.ctypes.data_as(c_i32_p),
-        ctypes.byref(out_tr),
-        ctypes.byref(out_pur),
-        ctypes.byref(out_trunc),
-    )
+    _check(_CORE.lib.qv_mpo_run_noisy_circuit(
+        int(num_qubits), int(chi_max), op_codes.ctypes.data_as(_IP), q0.ctypes.data_as(_IP), q1.ctypes.data_as(_IP),
+        thetas.ctypes.data_as(_DP), int(m), float(p_depol_1q), float(p_depol_2q), float(t1_us), float(t2_us),
+        float(gate_1q_ns), float(gate_2q_ns), out_z.ctypes.data_as(_DP), out_zz.ctypes.data_as(_DP),
+        out_dims.ctypes.data_as(_IP), ctypes.byref(trace), ctypes.byref(purity), ctypes.byref(cut),
+    ), "qv_mpo_run_noisy_circuit")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_mpo_run_noisy_circuit failed rc={rc}")
-
     return {
-        "engine": "cpp20_mpo_noisy_tensor_network",
+        "engine": "native_mpo",
         "num_qubits": num_qubits,
         "chi_max": chi_max,
         "num_ops": m,
+        "trace": float(trace.value),
+        "purity": float(purity.value),
+        "truncated_weight": float(cut.value),
+        "max_bond_dim_used": int(np.max(out_dims)),
+        "bond_dimensions": out_dims.tolist(),
+        "z_expectations": out_z.tolist(),
+        "zz_correlators": out_zz.tolist(),
         "elapsed_ms": round(elapsed_ms, 3),
-        "trace": round(float(out_tr.value), 12),
-        "purity": round(float(out_pur.value), 10),
-        "cumulative_truncation_error": round(float(out_trunc.value), 10),
-        "max_bond_dim": int(np.max(out_dims)) if len(out_dims) else 1,
-        "max_op_entropy_bits": round(float(np.max(out_ent)) if len(out_ent) else 0.0, 6),
-        "z_expectations": np.round(out_z, 12).tolist(),
-        "zz_correlators": np.round(out_zz, 12).tolist(),
-        "op_entropy_profile": np.round(out_ent, 5).tolist(),
-        "bond_dims": out_dims.tolist(),
     }
 
 
-def benchmark_mpo_noisy_cpp(
-    num_qubits: int = 24,
-    depth: int = 2,
-    chi_max: int = 16,
-    p_depol_2q: float = 0.015,
-) -> Dict[str, Any]:
-    """Run large-scale Noisy MPO brickwork simulation (default 24Q, where exact 2^24 x 2^24 DM
-    would require 4.5 petabytes!) + exact 6Q cross-validation against C++20 Density Matrix."""
-    t_total = time.perf_counter()
-
-    # 1. Exact 6Q Cross-Validation against density_matrix_engine.cpp
-    n_val = 6
-    val_ops_mpo: list[Tuple[str, Tuple[int, ...], float]] = []
-    qc_val = QuantumCircuit(n_val)
-    for q in range(n_val):
-        ang = 0.45 + 0.17 * q
-        val_ops_mpo.append(("ry", (q,), ang))
-        qc_val.ry(ang, q)
-    for q in range(0, n_val - 1, 2):
-        val_ops_mpo.append(("cx", (q, q + 1), 0.0))
-        qc_val.cx(q, q + 1)
-    for q in range(n_val):
-        ang = 0.31 + 0.11 * q
-        val_ops_mpo.append(("rx", (q,), ang))
-        qc_val.rx(ang, q)
-    for q in range(1, n_val - 1, 2):
-        val_ops_mpo.append(("cz", (q, q + 1), 0.0))
-        qc_val.cz(q, q + 1)
-
-    mpo_val = run_mpo_noisy_cpp(
-        n_val, val_ops_mpo, chi_max=32,
-        p_depol_1q=0.004, p_depol_2q=0.02, t1_us=80.0, t2_us=60.0,
-        gate_1q_ns=32.0, gate_2q_ns=160.0,
-    )
-    dm_val = run_density_matrix_cpp(
-        qc_val, p_depol_1q=0.004, p_depol_2q=0.02, t1_us=80.0, t2_us=60.0,
-        gate_1q_ns=32.0, gate_2q_ns=160.0,
-    )
-    rho = dm_val["rho"]
-    diag = np.real(np.diag(rho))
-    dim_v = 1 << n_val
-    dm_z = []
-    for q in range(n_val):
-        signs = np.where((np.arange(dim_v) >> q) & 1, -1.0, 1.0)
-        dm_z.append(float(np.dot(diag, signs)))
-    max_z_diff = float(np.max(np.abs(np.array(mpo_val["z_expectations"]) - np.array(dm_z))))
-    purity_diff = abs(float(mpo_val["purity"]) - float(np.real(np.sum(rho * rho.conj()))))
-
-    # 2. Large-scale 24Q noisy brickwork circuit + noise-rate purity decay sweep
-    ops_large: list[Tuple[str, Tuple[int, ...], float]] = []
-    for d in range(depth):
-        for q in range(num_qubits):
-            ops_large.append(("ry", (q,), 0.42 + 0.07 * ((q + d) % 5)))
-        start = d % 2
-        for q in range(start, num_qubits - 1, 2):
-            ops_large.append(("cx", (q, q + 1), 0.0))
-        for q in range(num_qubits):
-            ops_large.append(("rz", (q,), 0.25 * (q % 4)))
-
-    main_res = run_mpo_noisy_cpp(
-        num_qubits, ops_large, chi_max=chi_max,
-        p_depol_1q=p_depol_2q * 0.15, p_depol_2q=p_depol_2q,
-        t1_us=120.0, t2_us=95.0,
-    )
-
-    noise_sweep = []
-    for p2 in (0.0, 0.005, 0.015, 0.03, 0.06):
-        r = run_mpo_noisy_cpp(
-            num_qubits, ops_large, chi_max=min(chi_max, 12),
-            p_depol_1q=p2 * 0.15, p_depol_2q=p2,
-            t1_us=120.0 if p2 > 0 else 0.0, t2_us=95.0 if p2 > 0 else 0.0,
-        )
-        noise_sweep.append(
-            {
-                "p_depol_2q": p2,
-                "purity": round(float(r["purity"]), 6),
-                "trace": round(float(r["trace"]), 8),
-                "mean_z": round(float(np.mean(r["z_expectations"])), 6),
-                "max_op_entropy_bits": r["max_op_entropy_bits"],
-                "elapsed_ms": r["elapsed_ms"],
-            }
-        )
-
-    exact_dm_bytes = (1 << num_qubits) * (1 << num_qubits) * 16
-    exact_dm_petabytes = exact_dm_bytes / (1024.0 ** 5)
-
-    return {
-        "engine": "C++20 Liouville Noisy MPO Tensor Network (Beyond Exact Density-Matrix Wall)",
-        "num_qubits": num_qubits,
-        "depth": depth,
-        "chi_max": chi_max,
-        "exact_dm_memory_petabytes": round(exact_dm_petabytes, 2),
-        "main_run": main_res,
-        "noise_sweep": noise_sweep,
-        "exact_6q_validation": {
-            "num_qubits": n_val,
-            "mpo_purity": mpo_val["purity"],
-            "exact_dm_purity": dm_val["purity"],
-            "purity_abs_error": float(f"{purity_diff:.3e}"),
-            "max_z_abs_error": float(f"{max_z_diff:.3e}"),
-            "verified_machine_exact": max_z_diff < 1e-10 and purity_diff < 1e-10,
-        },
-        "total_elapsed_ms": round((time.perf_counter() - t_total) * 1000.0, 2),
-    }
-
-
-def run_pauli_twirling_and_rc_cpp(
-    eps_zz: float = 0.055,
-    eps_ix: float = 0.045,
-    eps_zi: float = 0.035,
-    p_depol: float = 0.004,
-    depths: Sequence[int] = (2, 4, 8, 12, 16, 20, 24, 32),
-    num_rc_samples: int = 128,
-    seed: int = 2026,
-) -> Dict[str, Any]:
-    """Run C++20 OpenMP Exact 16x16 Pauli Transfer Matrix (PTM) Twirling Analysis &
-    Randomized Compiling Depth Scaling Benchmark (Bare Coherent O(d^2) vs RC Linear O(d)!)."""
-
-    ptm_bare = np.zeros((16, 16), dtype=np.float64)
-    ptm_twirl = np.zeros((16, 16), dtype=np.float64)
-    pauli_probs = np.zeros(16, dtype=np.float64)
-    metrics = np.zeros(5, dtype=np.float64)
-
-    d_arr = np.ascontiguousarray(depths, dtype=np.int32)
-    n_d = len(d_arr)
-    bare_f = np.zeros(n_d, dtype=np.float64)
-    rc_f = np.zeros(n_d, dtype=np.float64)
-    bare_tvd = np.zeros(n_d, dtype=np.float64)
-    rc_tvd = np.zeros(n_d, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    c_i32_p = ctypes.POINTER(ctypes.c_int32)
-    t0 = time.perf_counter()
-    rc1 = _CORE.lib.qv_pauli_twirl_ptm_analyze(
-        float(eps_zz), float(eps_ix), float(eps_zi), float(p_depol),
-        ptm_bare.ctypes.data_as(c_dbl_p),
-        ptm_twirl.ctypes.data_as(c_dbl_p),
-        pauli_probs.ctypes.data_as(c_dbl_p),
-        metrics.ctypes.data_as(c_dbl_p),
-    )
-    if rc1 != 0:
-        raise RuntimeError(f"qv_pauli_twirl_ptm_analyze failed rc={rc1}")
-
-    rc2 = _CORE.lib.qv_randomized_compiling_depth_bench(
-        d_arr.ctypes.data_as(c_i32_p), int(n_d), int(num_rc_samples),
-        float(eps_zz), float(eps_ix), float(eps_zi), float(p_depol),
-        int(seed),
-        bare_f.ctypes.data_as(c_dbl_p),
-        rc_f.ctypes.data_as(c_dbl_p),
-        bare_tvd.ctypes.data_as(c_dbl_p),
-        rc_tvd.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc2 != 0:
-        raise RuntimeError(f"qv_randomized_compiling_depth_bench failed rc={rc2}")
-
-    pauli_labels = [a + b for a in "IXYZ" for b in "IXYZ"]
-    bare_err_deep = max(1e-9, 1.0 - float(bare_f[-1]))
-    rc_err_deep = max(1e-9, 1.0 - float(rc_f[-1]))
-    infid_reduction = bare_err_deep / rc_err_deep
-    tvd_reduction = float(bare_tvd[-1]) / max(1e-9, float(rc_tvd[-1]))
-
-    return {
-        "engine": "cpp20_openmp_pauli_twirling_randomized_compiling",
-        "elapsed_ms": round(elapsed_ms, 3),
-        "coherent_errors": {"eps_zz": eps_zz, "eps_ix": eps_ix, "eps_zi": eps_zi, "p_depol": p_depol},
-        "ptm_analysis": {
-            "bare_offdiag_frobenius": round(float(metrics[0]), 6),
-            "twirled_offdiag_frobenius": float(f"{metrics[1]:.3e}"),
-            "bare_max_offdiag_element": round(float(metrics[4]), 6),
-            "bare_avg_gate_fidelity": round(float(metrics[2]), 6),
-            "twirled_avg_gate_fidelity": round(float(metrics[3]), 6),
-            "exact_diagonalization_verified": float(metrics[1]) < 1e-13,
-            "dominant_pauli_channels": {
-                pauli_labels[i]: round(float(pauli_probs[i]), 6)
-                for i in np.argsort(-pauli_probs)[:6]
-            },
-        },
-        "depth_scaling": {
-            "depths": [int(x) for x in d_arr],
-            "num_rc_samples": num_rc_samples,
-            "bare_fidelity": np.round(bare_f, 5).tolist(),
-            "rc_fidelity": np.round(rc_f, 5).tolist(),
-            "bare_tvd": np.round(bare_tvd, 5).tolist(),
-            "rc_tvd": np.round(rc_tvd, 5).tolist(),
-            "deepest_infidelity_reduction_factor": round(infid_reduction, 2),
-            "deepest_tvd_reduction_factor": round(tvd_reduction, 2),
-        },
-    }
-
-
-def run_tebd_32q_lightcone_cpp(
+def run_tebd_spin_chain_cpp(
     num_qubits: int = 32,
     chi_max: int = 16,
     init_mode: int = 0,
@@ -1061,62 +727,56 @@ def run_tebd_32q_lightcone_cpp(
     dt: float = 0.1,
     num_steps: int = 35,
 ) -> Dict[str, Any]:
-    """Run C++20 2nd-Order Suzuki-Trotter MPS TEBD real-time quench dynamics (32Q spin chain light-cone!)."""
-    n = max(4, min(64, int(num_qubits)))
-    st = max(2, min(80, int(num_steps)))
-    z_grid = np.zeros((st + 1, n), dtype=np.float64)
-    mid_ent = np.zeros(st + 1, dtype=np.float64)
-    fid_b = ctypes.c_double(0.0)
-    max_b = ctypes.c_int32(0)
+    """Real-time evolution of an open spin chain (4 to 64 spins) by second-order TEBD on a matrix product state.
 
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
+    H = sum_q [J_xy (XX + YY)/2 + J_z ZZ] + h_x sum_q X. `init_mode` 0 starts from one flipped spin at site n//2,
+    1 from the Neel state 0101... Two approximations: the Trotter step (error ~ dt^2) and the bond dimension
+    (`truncation_fidelity_bound` is a lower bound on the fidelity with the untruncated Trotter state).
+
+    `rms_spread_sites` (one flipped spin, h_x = 0) is the root-mean-square distance of the flipped spin from its
+    start. In the bulk J_z plays no role for a single flipped spin and the distance grows as sqrt(2) |J_xy| t.
+    """
+    n, steps = int(num_qubits), int(num_steps)
+    if not 4 <= n <= 64 or not 1 <= steps <= 1000:
+        raise ValueError("TEBD takes 4 to 64 spins and 1 to 1000 steps")
+    z_grid = np.zeros((steps + 1, n), dtype=np.float64)
+    mid_ent = np.zeros(steps + 1, dtype=np.float64)
+    fid, cut, max_b = ctypes.c_double(0.0), ctypes.c_double(0.0), ctypes.c_int32(0)
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_tebd_spin_chain_dynamics(
-        n, int(chi_max), int(init_mode),
-        float(j_xy), float(j_z), float(h_x), float(dt), st,
-        z_grid.ctypes.data_as(c_dbl_p),
-        mid_ent.ctypes.data_as(c_dbl_p),
-        ctypes.byref(fid_b),
+    _check(_CORE.lib.qv_tebd_spin_chain_dynamics(
+        n, int(chi_max), int(init_mode), float(j_xy), float(j_z), float(h_x), float(dt), steps,
+        z_grid.ctypes.data_as(_DP), mid_ent.ctypes.data_as(_DP), ctypes.byref(fid), ctypes.byref(cut),
         ctypes.byref(max_b),
-    )
+    ), "qv_tebd_spin_chain_dynamics")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_tebd_spin_chain_dynamics failed rc={rc}")
 
-    # Measure Lieb-Robinson excitation wavefront radius R(t) from center site q_mid = n//2
-    # Excitation density p1(q, t) = (1 - <Z_q(t)>) / 2 (conserved total sum = 1.0 for XXZ with h_x = 0!)
-    p1_grid = 0.5 * (1.0 - z_grid)
-    total_mag_init = float(np.sum(p1_grid[0]))
-    total_mag_final = float(np.sum(p1_grid[-1]))
-    mid = n // 2
-    dists = np.abs(np.arange(n, dtype=np.float64) - float(mid))
-    rms_radius = [
-        round(float(math.sqrt(np.dot(p1_grid[t_i], dists * dists) / max(1e-12, float(np.sum(p1_grid[t_i]))))), 4)
-        for t_i in range(st + 1)
-    ]
-    times = [round(t_i * dt, 3) for t_i in range(st + 1)]
-    # Effective Lieb-Robinson velocity v_LR = d(RMS_radius) / dt over ballistic window
-    lr_velocity = (rms_radius[-1] - rms_radius[0]) / max(1e-6, times[-1])
-
+    flipped = 0.5 * (1.0 - z_grid)  # probability of finding spin q flipped
+    rms: Optional[List[float]] = None
+    if init_mode == 0 and h_x == 0.0:
+        dist2 = (np.arange(n, dtype=np.float64) - n // 2) ** 2
+        rms = np.sqrt(flipped @ dist2 / flipped.sum(axis=1)).tolist()
+    stride = max(1, steps // 20)
     return {
-        "engine": "cpp20_tebd_2nd_order_trotter_mps",
+        "engine": "native_tebd",
         "num_qubits": n,
-        "chi_max": chi_max,
-        "init_mode": "center_spin_flip_lightcone" if init_mode == 0 else "neel_quench",
-        "hamiltonian": {"j_xy": j_xy, "j_z": j_z, "h_x": h_x},
-        "dt": dt,
-        "num_steps": st,
-        "elapsed_ms": round(elapsed_ms, 3),
+        "chi_max": int(chi_max),
+        "initial_state": "one flipped spin" if init_mode == 0 else "Neel state",
+        "hamiltonian": {"j_xy": float(j_xy), "j_z": float(j_z), "h_x": float(h_x)},
+        "dt": float(dt),
+        "num_steps": steps,
         "max_bond_dim_used": int(max_b.value),
-        "svd_fidelity_bound": round(float(fid_b.value), 8),
-        "magnetization_conservation_err": float(f"{abs(total_mag_final - total_mag_init):.3e}"),
-        "lieb_robinson_velocity_sites_per_t": round(lr_velocity, 3),
-        "final_rms_wavefront_radius": rms_radius[-1],
-        "max_mid_bond_entropy_bits": round(float(np.max(mid_ent)), 5),
-        "times": times,
-        "rms_radius_curve": rms_radius,
-        "mid_bond_entropy_curve": np.round(mid_ent, 5).tolist(),
-        "excitation_heatmap_p1": np.round(p1_grid[:: max(1, st // 20)], 4).tolist(),
+        "discarded_weight": float(cut.value),
+        "truncation_fidelity_bound": float(fid.value),
+        "total_magnetization_drift": float(np.max(np.abs(z_grid.sum(axis=1) - z_grid[0].sum()))) if h_x == 0.0 else None,
+        "times": [round(k * float(dt), 12) for k in range(steps + 1)],
+        "rms_spread_sites": rms,
+        "rms_spread_speed": (rms[-1] - rms[0]) / (steps * float(dt)) if rms is not None else None,
+        "mid_bond_entropy_bits": mid_ent.tolist(),
+        "max_mid_bond_entropy_bits": float(np.max(mid_ent)),
+        "heatmap_times": [round(k * float(dt), 12) for k in range(0, steps + 1, stride)],
+        "flip_probability_heatmap": np.round(flipped[::stride], 6).tolist(),
+        "elapsed_ms": round(elapsed_ms, 3),
+        "z_grid": z_grid,
     }
 
 
@@ -1136,31 +796,21 @@ def run_lanczos_pauli_cpp(
     """
     if not 3 <= int(num_qubits) <= 16:
         raise ValueError("run_lanczos_pauli_cpp needs 3 to 16 qubits")
-    p_map = {"I": 0, "X": 1, "Y": 2, "Z": 3}
-    n_terms = len(pauli_hamiltonian)
-    if n_terms == 0:
-        raise ValueError("the Hamiltonian has no terms")
-    coeffs = np.ascontiguousarray([float(v) for v in pauli_hamiltonian.values()], dtype=np.float64)
-    p_codes = np.zeros((n_terms, num_qubits), dtype=np.uint8)
-    for t_idx, p_str in enumerate(pauli_hamiltonian):
-        if len(p_str) != num_qubits or any(ch not in p_map for ch in p_str.upper()):
-            raise ValueError(f"{p_str!r} is not a Pauli string on {num_qubits} qubits")
-        p_codes[t_idx] = [p_map[ch] for ch in p_str.upper()]
+    coeffs, p_codes = _pauli_terms(int(num_qubits), pauli_hamiltonian)
+    n_terms = len(coeffs)
 
     evals = np.zeros(4, dtype=np.float64)
     residuals = np.zeros(4, dtype=np.float64)
     converged = np.zeros(4, dtype=np.int32)
     z_ground = np.zeros(num_qubits, dtype=np.float64)
     info = np.zeros(2, dtype=np.int32)
-    dp = ctypes.POINTER(ctypes.c_double)
-    ip = ctypes.POINTER(ctypes.c_int32)
     t0 = time.perf_counter()
     _check(_CORE.lib.qv_lanczos_pauli(
-        int(num_qubits), n_terms, coeffs.ctypes.data_as(dp),
-        p_codes.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+        int(num_qubits), n_terms, coeffs.ctypes.data_as(_DP),
+        p_codes.ctypes.data_as(_U8P),
         int(max_krylov_dim), int(max_matvecs), float(tol), int(seed),
-        evals.ctypes.data_as(dp), residuals.ctypes.data_as(dp), converged.ctypes.data_as(ip),
-        z_ground.ctypes.data_as(dp), info.ctypes.data_as(ip),
+        evals.ctypes.data_as(_DP), residuals.ctypes.data_as(_DP), converged.ctypes.data_as(_IP),
+        z_ground.ctypes.data_as(_DP), info.ctypes.data_as(_IP),
     ), "qv_lanczos_pauli")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     k = int(info[0])
@@ -1180,1191 +830,62 @@ def run_lanczos_pauli_cpp(
     }
 
 
-def run_magic_state_15to1_and_color_code_cpp(
-    trials_per_point: int = 120000,
-    seed: int = 2026,
-) -> Dict[str, Any]:
-    """Run C++20 OpenMP Bravyi-Kitaev [[15,1,3]] 15-to-1 Magic-State Distillation Monte Carlo
-    (verifying exact p_out = 35*p^3 cubic suppression!) + 2D Triangular Color Code d=3 [[7,1,3]]
-    vs d=5 [[19,1,5]] QEC threshold benchmark!"""
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    t0 = time.perf_counter()
-
-    # 1. Bravyi-Kitaev [[15, 1, 3]] 15-to-1 Magic-State Distillation sweep
-    p_msd = np.ascontiguousarray([0.005, 0.01, 0.02, 0.04, 0.08, 0.12, 0.16], dtype=np.float64)
-    n_m = len(p_msd)
-    p_out_mc = np.zeros(n_m, dtype=np.float64)
-    acc_mc = np.zeros(n_m, dtype=np.float64)
-    p_out_an = np.zeros(n_m, dtype=np.float64)
-    rc1 = _CORE.lib.qv_magic_state_15to1_monte_carlo(
-        p_msd.ctypes.data_as(c_dbl_p), n_m, int(trials_per_point), int(seed),
-        p_out_mc.ctypes.data_as(c_dbl_p), acc_mc.ctypes.data_as(c_dbl_p), p_out_an.ctypes.data_as(c_dbl_p),
-    )
-    if rc1 != 0:
-        raise RuntimeError(f"qv_magic_state_15to1_monte_carlo failed rc={rc1}")
-
-    # 2. 2D Triangular Color Code d=3 [[7,1,3]] vs d=5 [[19,1,5]] sweep
-    p_cc = np.ascontiguousarray([0.005, 0.01, 0.02, 0.04, 0.07, 0.10, 0.13], dtype=np.float64)
-    n_c = len(p_cc)
-    ler3 = np.zeros(n_c, dtype=np.float64)
-    ler5 = np.zeros(n_c, dtype=np.float64)
-    uniq_wt2 = ctypes.c_int32(0)
-    rc2 = _CORE.lib.qv_color_code_qec_monte_carlo(
-        p_cc.ctypes.data_as(c_dbl_p), n_c, int(trials_per_point), int(seed),
-        ler3.ctypes.data_as(c_dbl_p), ler5.ctypes.data_as(c_dbl_p), ctypes.byref(uniq_wt2),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc2 != 0:
-        raise RuntimeError(f"qv_color_code_qec_monte_carlo failed rc={rc2}")
-
-    # Suppression ratio at p_in = 0.01 (index 1): 0.01 -> ~3.5e-5 (~285x!)
-    msd_sup_1pct = float(p_msd[1]) / max(1e-9, float(p_out_an[1]))
-    cc_sup_1pct = float(ler3[1]) / max(1e-9, float(ler5[1]))
-    total_trials = (n_m + 2 * n_c) * trials_per_point
-
-    return {
-        "engine": "cpp20_openmp_magic_state_15to1_and_color_code_qec",
-        "trials_per_point": trials_per_point,
-        "total_mc_trials": total_trials,
-        "elapsed_ms": round(elapsed_ms, 2),
-        "trials_per_sec": int(round(total_trials / max(1e-6, elapsed_ms / 1000.0))),
-        "magic_state_15to1": {
-            "code": "Punctured Reed-Muller [[15, 1, 3]] Bravyi-Kitaev",
-            "theoretical_threshold_pct": 14.1,
-            "suppression_at_p_0p01_factor": round(msd_sup_1pct, 1),
-            "curve": [
-                {
-                    "p_in": round(float(p_msd[i]), 4),
-                    "p_out_mc": float(f"{p_out_mc[i]:.3e}"),
-                    "p_out_analytic": float(f"{p_out_an[i]:.3e}"),
-                    "cubic_35p3_approx": float(f"{35.0 * (p_msd[i] ** 3):.3e}"),
-                    "accept_rate": round(float(acc_mc[i]), 4),
-                }
-                for i in range(n_m)
-            ],
-        },
-        "color_code_2d": {
-            "d3_code": "[[7, 1, 3]] Steane 2D Color Code",
-            "d5_code": "[[19, 1, 5]] Bombin 2D Triangular Color Code",
-            "d5_unique_wt12_syndromes": int(uniq_wt2.value),
-            "d5_distance5_verified": int(uniq_wt2.value) == 190,
-            "d5_vs_d3_suppression_at_p_0p01": round(cc_sup_1pct, 2),
-            "curve": [
-                {
-                    "p_phys": round(float(p_cc[i]), 4),
-                    "ler_d3": float(f"{ler3[i]:.3e}"),
-                    "ler_d5": float(f"{ler5[i]:.3e}"),
-                }
-                for i in range(n_c)
-            ],
-        },
-    }
-
-
-def run_bosonic_gkp_cat_wigner_cpp(
-    state_mode: str = "gkp_zero",
-    param_val: float = 0.32,
-    grid_n: int = 45,
-    qp_limit: float = 5.5,
-) -> Dict[str, Any]:
-    """Run C++20 OpenMP Bosonic QEC Engine (N=48 Fock space): Finite-Energy GKP Grid States
-    (|0_Delta>, |+_Delta>) & 4-Component Kerr-Cat |0_C> with exact 2D Wigner Phase-Space W(q, p)
-    negativity volume + GKP squeezing & Kerr-Cat parity-tracked photon-loss error curves!
-    """
-
-    mode_map = {"gkp_zero": 0, "gkp_plus": 1, "kerr_cat_4": 2}
-    m_code = mode_map.get(state_mode.lower(), 0)
-    gn = max(15, min(65, int(grid_n)))
-    if gn % 2 == 0:
-        gn += 1
-
-    wigner = np.zeros((gn, gn), dtype=np.float64)
-    fock_p = np.zeros(48, dtype=np.float64)
-    metrics = np.zeros(6, dtype=np.float64)
-    gkp_db = np.zeros(9, dtype=np.float64)
-    gkp_ler = np.zeros(9, dtype=np.float64)
-    cat_gam = np.zeros(9, dtype=np.float64)
-    cat_unenc = np.zeros(9, dtype=np.float64)
-    cat_4c = np.zeros(9, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_bosonic_gkp_cat_wigner_and_qec(
-        int(m_code), float(param_val), int(gn), float(qp_limit),
-        wigner.ctypes.data_as(c_dbl_p),
-        fock_p.ctypes.data_as(c_dbl_p),
-        metrics.ctypes.data_as(c_dbl_p),
-        gkp_db.ctypes.data_as(c_dbl_p),
-        gkp_ler.ctypes.data_as(c_dbl_p),
-        cat_gam.ctypes.data_as(c_dbl_p),
-        cat_unenc.ctypes.data_as(c_dbl_p),
-        cat_4c.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_bosonic_gkp_cat_wigner_and_qec failed rc={rc}")
-
-    # Also compute Kerr-Cat 4-component companion metrics when viewing GKP (and vice versa) for full summary
-    return {
-        "engine": "cpp20_openmp_bosonic_gkp_cat_wigner_48fock",
-        "state_mode": state_mode,
-        "param_val": float(param_val),
-        "grid_n": gn,
-        "qp_limit": float(qp_limit),
-        "elapsed_ms": round(elapsed_ms, 2),
-        "mean_photon_number": round(float(metrics[0]), 4),
-        "wigner_integral_norm": round(float(metrics[1]), 5),
-        "wigner_min": round(float(metrics[2]), 5),
-        "wigner_max": round(float(metrics[3]), 5),
-        "wigner_negativity_volume": round(float(metrics[4]), 5),
-        "non_classical_negativity_verified": bool(metrics[2] < -0.05 and metrics[4] > 0.05),
-        "gkp_squeezing_db": round(float(metrics[5]), 2),
-        "fock_probs_0_to_23": np.round(fock_p[:24], 5).tolist(),
-        "wigner_grid_2d": np.round(wigner, 4).tolist(),
-        "gkp_squeezing_sweep": [
-            {"squeezing_db": round(float(gkp_db[i]), 1), "logical_displacement_err": float(f"{gkp_ler[i]:.3e}")}
-            for i in range(9)
-        ],
-        "kerr_cat_loss_sweep": [
-            {
-                "gamma_loss": round(float(cat_gam[i]), 4),
-                "unencoded_fock_ler": float(f"{cat_unenc[i]:.3e}"),
-                "kerr_cat_4_parity_ler": float(f"{cat_4c[i]:.3e}"),
-                "bosonic_gain_factor": round(float(cat_unenc[i]) / max(1e-12, float(cat_4c[i])), 2),
-            }
-            for i in range(9)
-        ],
-    }
-
-
-def run_rydberg_neutral_atom_udmis_cpp(
-    total_t_us: float = 3.8,
-    omega_max_rad_us: float = 11.5,
-) -> Dict[str, Any]:
-    """Run C++20 OpenMP Neutral-Atom Rydberg Blockade Analog Simulator:
-    1) 10-Atom 2D Optical-Tweezer Unit-Disk Maximum Independent Set (UD-MIS)
-    2) 9-Atom 1D Z2 Antiferromagnetic Quantum Phase Transition Sweep!"""
-
-    # Rubidium-87 70S C6 = 2*pi * 862.69 GHz * um^6 = 5,420,440 rad/us * um^6
-    # At Omega = 11.5 rad/us -> R_b = (C6 / Omega)^(1/6) = 8.83 um!
-    # Lattice spacing a = 4.9 um: NN = 4.9 um (V = 391 >> Delta), diag = 6.93 um (V = 49.0 >> Delta = 20),
-    # while non-edge NNN = 9.8 um (V = 6.1 << Delta = 20) -> textbook hard UD-MIS blockade regime!
-    c6 = 5_420_440.0
-    a = 4.9
-    coords = [
-        (0.0, 0.0), (a, 0.0), (2 * a, 0.0), (3 * a, 0.0),
-        (0.0, a), (a, a), (2 * a, a),
-        (0.0, 2 * a), (2 * a, 2 * a), (3 * a, 2 * a),
-    ]
-    n_atoms = len(coords)
-    xs = np.ascontiguousarray([p[0] for p in coords], dtype=np.float64)
-    ys = np.ascontiguousarray([p[1] for p in coords], dtype=np.float64)
-    atom_n = np.zeros(n_atoms, dtype=np.float64)
-    kpis = np.zeros(7, dtype=np.float64)
-    top_m = np.zeros(5, dtype=np.int32)
-    top_p = np.zeros(5, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    c_i32_p = ctypes.POINTER(ctypes.c_int32)
-    t0 = time.perf_counter()
-    rc1 = _CORE.lib.qv_rydberg_udmis_evolve(
-        n_atoms, xs.ctypes.data_as(c_dbl_p), ys.ctypes.data_as(c_dbl_p),
-        float(c6), float(omega_max_rad_us), -24.0, 20.0, float(total_t_us), 380,
-        atom_n.ctypes.data_as(c_dbl_p), kpis.ctypes.data_as(c_dbl_p),
-        top_m.ctypes.data_as(c_i32_p), top_p.ctypes.data_as(c_dbl_p),
-    )
-    if rc1 != 0:
-        raise RuntimeError(f"qv_rydberg_udmis_evolve failed rc={rc1}")
-
-    # 2. 9-Atom 1D Z2 Antiferromagnetic Quantum Phase Transition Sweep (spacing 5.6 um -> R_b/a = 1.58 in Z2 phase!)
-    d_grid = np.ascontiguousarray(np.linspace(-1.5, 3.0, 11), dtype=np.float64)
-    z2_ord = np.zeros(11, dtype=np.float64)
-    nn_cor = np.zeros(11, dtype=np.float64)
-    z2_prb = np.zeros(11, dtype=np.float64)
-    rc2 = _CORE.lib.qv_rydberg_z2_phase_sweep(
-        9, 5.6, float(c6), float(omega_max_rad_us),
-        d_grid.ctypes.data_as(c_dbl_p), 11,
-        z2_ord.ctypes.data_as(c_dbl_p), nn_cor.ctypes.data_as(c_dbl_p), z2_prb.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc2 != 0:
-        raise RuntimeError(f"qv_rydberg_z2_phase_sweep failed rc={rc2}")
-
-    return {
-        "engine": "cpp20_openmp_neutral_atom_rydberg_blockade_udmis",
-        "elapsed_ms": round(elapsed_ms, 2),
-        "udmis_10atom": {
-            "num_atoms": n_atoms,
-            "coords_um": [{"x": p[0], "y": p[1], "n_rydberg": round(float(atom_n[i]), 4)} for i, p in enumerate(coords)],
-            "blockade_radius_rb_um": round(float(kpis[0]), 3),
-            "unitary_norm_err": float(f"{kpis[1]:.3e}"),
-            "valid_independent_set_prob": round(float(kpis[2]), 5),
-            "exact_mis_ground_prob": round(float(kpis[3]), 5),
-            "exact_mis_size": int(round(kpis[4])),
-            "approximation_ratio": round(float(kpis[5]), 4),
-            "blockade_violation_prob": round(float(kpis[6]), 5),
-            "top_bitstrings": [
-                {"bitstring": format(int(top_m[k]), f"0{n_atoms}b")[::-1], "prob": round(float(top_p[k]), 4)}
-                for k in range(5)
-            ],
-        },
-        "z2_phase_transition_9atom": {
-            "delta_over_omega": np.round(d_grid, 3).tolist(),
-            "z2_staggered_order": np.round(z2_ord, 4).tolist(),
-            "nn_blockade_corr": np.round(nn_cor, 5).tolist(),
-            "z2_crystal_prob": np.round(z2_prb, 4).tolist(),
-            "peak_z2_order": round(float(np.max(z2_ord)), 4),
-            "peak_z2_crystal_prob": round(float(np.max(z2_prb)), 4),
-            "max_nn_blockade_leakage": round(float(np.max(nn_cor)), 5),
-        },
-    }
-
-
-def run_fermi_hubbard_12q_mott_quench_cpp(
-    u_over_t_values: Sequence[float] = (0.0, 2.0, 5.0, 10.0),
-    num_time_steps: int = 36,
-    max_time: float = 3.2,
-) -> Dict[str, Any]:
-    """Run C++20 OpenMP 12-Qubit (6-Site Spinful, 4,096-dim) Fermi-Hubbard Exact Trotter Quench,
-    demonstrating Mott Doublon Freezing (U/t = 0 vs U/t = 10) & exact U(1)_up x U(1)_dn conservation!"""
-
-    u_arr = np.ascontiguousarray(list(u_over_t_values), dtype=np.float64)
-    nu = len(u_arr)
-    nt = max(8, min(80, int(num_time_steps)))
-    n_pts = nt + 1
-
-    times = np.zeros(n_pts, dtype=np.float64)
-    d0 = np.zeros((nu, n_pts), dtype=np.float64)
-    dtot = np.zeros((nu, n_pts), dtype=np.float64)
-    ch_u0 = np.zeros(6, dtype=np.float64)
-    ch_um = np.zeros(6, dtype=np.float64)
-    cons = np.zeros(4, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_fermi_hubbard_12q_mott_quench(
-        u_arr.ctypes.data_as(c_dbl_p), nu, nt, float(max_time),
-        times.ctypes.data_as(c_dbl_p),
-        d0.ctypes.data_as(c_dbl_p),
-        dtot.ctypes.data_as(c_dbl_p),
-        ch_u0.ctypes.data_as(c_dbl_p),
-        ch_um.ctypes.data_as(c_dbl_p),
-        cons.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_fermi_hubbard_12q_mott_quench failed rc={rc}")
-
-    return {
-        "engine": "cpp20_openmp_12q_fermi_hubbard_trotter_mott_quench",
-        "num_qubits": 12,
-        "num_spinful_sites": 6,
-        "hilbert_dim": 4096,
-        "elapsed_ms": round(elapsed_ms, 2),
-        "u_over_t_values": [round(float(x), 2) for x in u_arr],
-        "times": np.round(times, 4).tolist(),
-        "neel_spin_order_curves": {f"U={u:.1f}": np.round(d0[i], 4).tolist() for i, u in enumerate(u_arr)},
-        "doublon_density_curves": {f"U={u:.1f}": np.round(dtot[i], 4).tolist() for i, u in enumerate(u_arr)},
-        "final_charge_profile_free_u0": np.round(ch_u0, 4).tolist(),
-        "final_charge_profile_mott_umax": np.round(ch_um, 4).tolist(),
-        "max_unitary_norm_err": float(f"{cons[0]:.3e}"),
-        "max_n_up_conservation_err": float(f"{cons[1]:.3e}"),
-        "max_n_dn_conservation_err": float(f"{cons[2]:.3e}"),
-        "mott_doublon_suppression_ratio": round(float(cons[3]), 2),
-        "u0_avg_doublon_density": round(float(np.mean(dtot[0, n_pts // 4 :])), 4),
-        "umax_avg_doublon_density": round(float(np.mean(dtot[-1, n_pts // 4 :])), 4),
-    }
-
-
-def run_floquet_dtc_12q_cpp(
-    num_qubits: int = 12,
-    num_cycles: int = 50,
-    eps_perturb: float = 0.08,
-    disorder_realizations: int = 6,
-    seed: int = 2026,
-) -> Dict[str, Any]:
-    """Run C++20 OpenMP 12-Qubit (4,096-dim) MBL Discrete Time Crystal vs Thermalizing Chain (Mi et al. Nature 2022)."""
-
-    n_pts = num_cycles + 1
-    dtc_ac = np.zeros(n_pts, dtype=np.float64)
-    dtc_sub = np.zeros(n_pts, dtype=np.float64)
-    cln_ac = np.zeros(n_pts, dtype=np.float64)
-    cln_sub = np.zeros(n_pts, dtype=np.float64)
-    fft_f = np.zeros(26, dtype=np.float64)
-    fft_dtc = np.zeros(26, dtype=np.float64)
-    fft_cln = np.zeros(26, dtype=np.float64)
-    kpis = np.zeros(5, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_floquet_discrete_time_crystal_12q(
-        int(num_qubits), int(num_cycles), float(eps_perturb), int(disorder_realizations), int(seed),
-        dtc_ac.ctypes.data_as(c_dbl_p), dtc_sub.ctypes.data_as(c_dbl_p),
-        cln_ac.ctypes.data_as(c_dbl_p), cln_sub.ctypes.data_as(c_dbl_p),
-        fft_f.ctypes.data_as(c_dbl_p), fft_dtc.ctypes.data_as(c_dbl_p), fft_cln.ctypes.data_as(c_dbl_p),
-        kpis.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_floquet_discrete_time_crystal_12q failed rc={rc}")
-
-    return {
-        "engine": "cpp20_openmp_12q_floquet_mbl_discrete_time_crystal",
-        "num_qubits": int(num_qubits),
-        "hilbert_dim": 1 << int(num_qubits),
-        "num_cycles": int(num_cycles),
-        "eps_perturb": float(eps_perturb),
-        "disorder_realizations": int(disorder_realizations),
-        "elapsed_ms": round(elapsed_ms, 2),
-        "dtc_late_subharmonic_order": round(float(kpis[0]), 4),
-        "clean_late_abs_order": round(float(kpis[1]), 4),
-        "dtc_fft_peak_at_half_freq": round(float(kpis[2]), 4),
-        "clean_fft_at_half_freq": round(float(kpis[3]), 4),
-        "subharmonic_spectral_lock_ratio": round(float(kpis[4]), 2),
-        "dtc_phase_verified": bool(kpis[0] > 0.65 and kpis[2] > 0.70 and kpis[4] > 4.0),
-        "cycles": list(range(n_pts)),
-        "dtc_autocorr": np.round(dtc_ac, 4).tolist(),
-        "dtc_subharmonic_envelope": np.round(dtc_sub, 4).tolist(),
-        "clean_autocorr": np.round(cln_ac, 4).tolist(),
-        "clean_subharmonic_envelope": np.round(cln_sub, 4).tolist(),
-        "fft_freqs": np.round(fft_f, 4).tolist(),
-        "fft_dtc": np.round(fft_dtc, 4).tolist(),
-        "fft_clean": np.round(fft_cln, 4).tolist(),
-    }
-
-
-def run_quantum_gibbs_qbm_cpp(
-    transverse_gamma_x: float = 0.45,
-    qbm_train_epochs: int = 120,
-    learning_rate: float = 0.25,
-) -> Dict[str, Any]:
-    """Run C++20 Exact Thermal Gibbs State (Thermofield Double TFD) & Quantum Boltzmann Machine (QBM) Engine."""
-
-    ep = max(20, min(300, int(qbm_train_epochs)))
-    betas = np.zeros(12, dtype=np.float64)
-    energies = np.zeros(12, dtype=np.float64)
-    entropies = np.zeros(12, dtype=np.float64)
-    cvs = np.zeros(12, dtype=np.float64)
-    kl_hist = np.zeros(ep, dtype=np.float64)
-    kpis = np.zeros(6, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_quantum_gibbs_tfd_and_qbm(
-        float(transverse_gamma_x), ep, float(learning_rate),
-        betas.ctypes.data_as(c_dbl_p), energies.ctypes.data_as(c_dbl_p),
-        entropies.ctypes.data_as(c_dbl_p), cvs.ctypes.data_as(c_dbl_p),
-        kl_hist.ctypes.data_as(c_dbl_p), kpis.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_quantum_gibbs_tfd_and_qbm failed rc={rc}")
-
-    return {
-        "engine": "cpp20_quantum_gibbs_tfd_and_boltzmann_machine",
-        "num_qubits": 6,
-        "transverse_gamma_x": float(transverse_gamma_x),
-        "qbm_train_epochs": ep,
-        "elapsed_ms": round(elapsed_ms, 2),
-        "kl_initial": round(float(kpis[0]), 5),
-        "kl_final": round(float(kpis[1]), 5),
-        "tvd_final": round(float(kpis[2]), 5),
-        "kl_reduction_factor": round(float(kpis[3]), 1),
-        "tfd_max_entanglement_bits": round(float(kpis[4]), 4),
-        "peak_specific_heat_cv": round(float(kpis[5]), 4),
-        "thermal_sweep": {
-            "beta": np.round(betas, 3).tolist(),
-            "thermal_energy": np.round(energies, 4).tolist(),
-            "tfd_entropy_bits": np.round(entropies, 4).tolist(),
-            "specific_heat_cv": np.round(cvs, 4).tolist(),
-        },
-        "qbm_kl_history": np.round(kl_hist, 5).tolist(),
-    }
-
-
-def run_photonic_boson_sampling_cpp(
-    max_perm_n: int = 16,
-    seed: int = 2026,
-) -> Dict[str, Any]:
-    """Run C++20 OpenMP Photonic Boson Sampling & Exact Gray-Code Glynn #P-Hard Permanent Engine."""
-
-    mn = max(12, min(18, int(max_perm_n)))
-    scale_n = np.zeros(6, dtype=np.int32)
-    scale_ms = np.zeros(6, dtype=np.float64)
-    scale_abs = np.zeros(6, dtype=np.float64)
-    top_b = np.zeros(12, dtype=np.float64)
-    top_c = np.zeros(12, dtype=np.float64)
-    top_bn = np.zeros(12, dtype=np.float64)
-    kpis = np.zeros(10, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    c_i32_p = ctypes.POINTER(ctypes.c_int32)
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_photonic_boson_sampling_benchmark(
-        mn, int(seed),
-        scale_n.ctypes.data_as(c_i32_p),
-        scale_ms.ctypes.data_as(c_dbl_p),
-        scale_abs.ctypes.data_as(c_dbl_p),
-        top_b.ctypes.data_as(c_dbl_p),
-        top_c.ctypes.data_as(c_dbl_p),
-        top_bn.ctypes.data_as(c_dbl_p),
-        kpis.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_photonic_boson_sampling_benchmark failed rc={rc}")
-
-    return {
-        "engine": "cpp20_openmp_photonic_boson_sampling_glynn_permanent",
-        "max_perm_n": mn,
-        "seed": int(seed),
-        "elapsed_ms": round(elapsed_ms, 2),
-        "boson_prob_sum_err": float(f"{kpis[0]:.3e}"),
-        "classical_prob_sum_err": float(f"{kpis[1]:.3e}"),
-        "boson_bunched_prob": round(float(kpis[2]), 5),
-        "classical_bunched_prob": round(float(kpis[3]), 5),
-        "bunching_enhancement_ratio": round(float(kpis[4]), 3),
-        "tvd_boson_vs_classical": round(float(kpis[5]), 5),
-        "hom_2photon_coincidence_boson": float(f"{kpis[6]:.3e}"),
-        "hom_2photon_coincidence_class": round(float(kpis[7]), 4),
-        "glynn_vs_ryser_n10_rel_err": float(f"{kpis[8]:.3e}"),
-        "max_n_glynn_gops": round(float(kpis[9]), 2),
-        "permanent_verified": bool(kpis[0] < 1e-12 and kpis[6] < 1e-14 and kpis[8] < 1e-12),
-        "permanent_scaling": [
-            {
-                "n": int(scale_n[i]),
-                "gray_terms": int(1 << (int(scale_n[i]) - 1)),
-                "elapsed_ms": round(float(scale_ms[i]), 3),
-                "perm_abs": round(float(scale_abs[i]), 4),
-            }
-            for i in range(6)
-        ],
-        "top_12_fock_patterns": [
-            {
-                "rank": i + 1,
-                "boson_prob": round(float(top_b[i]), 5),
-                "classical_prob": round(float(top_c[i]), 5),
-                "is_bunched": bool(top_bn[i] > 0.5),
-            }
-            for i in range(12)
-        ],
-    }
-
-
-def run_majorana_topological_braiding_cpp(
-    wire_xi_um: float = 0.25,
-    local_noise_ghz: float = 0.05,
-) -> Dict[str, Any]:
-    """21st C++20 Engine: 12-Majorana Zero-Mode Non-Abelian Ising Anyon Topological Braiding Simulator."""
-
-    w_len = np.zeros(10, dtype=np.float64)
-    topo_e = np.zeros(10, dtype=np.float64)
-    unp_e = np.zeros(10, dtype=np.float64)
-    tr_z = np.zeros(8, dtype=np.float64)
-    tr_x = np.zeros(8, dtype=np.float64)
-    kpis = np.zeros(10, dtype=np.float64)
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_majorana_topological_braiding_benchmark(
-        float(wire_xi_um), float(local_noise_ghz),
-        w_len.ctypes.data_as(c_dbl_p), topo_e.ctypes.data_as(c_dbl_p), unp_e.ctypes.data_as(c_dbl_p),
-        tr_z.ctypes.data_as(c_dbl_p), tr_x.ctypes.data_as(c_dbl_p), kpis.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_majorana_topological_braiding_benchmark failed rc={rc}")
-
-    return {
-        "engine": "cpp20_12majorana_nonabelian_topological_braiding",
-        "num_majoranas": 12,
-        "fock_hilbert_dim": 64,
-        "elapsed_ms": round(elapsed_ms, 2),
-        "kpis": {
-            "clifford_anticomm_max_err": float(f"{kpis[0]:.3e}"),
-            "yang_baxter_frobenius_err": float(f"{kpis[1]:.3e}"),
-            "non_abelian_commutator_norm": round(float(kpis[2]), 6),
-            "b0_power8_identity_err": float(f"{kpis[3]:.3e}"),
-            "logical_x_braid_fidelity": round(float(kpis[4]), 10),
-            "logical_hadamard_x_abs": round(float(kpis[5]), 10),
-            "topo_bell_stabilizer_witness": round(float(kpis[6]), 10),
-            "global_fermion_parity_err": float(f"{kpis[7]:.3e}"),
-            "topo_protection_gain_at_2p5um": float(f"{kpis[8]:.2e}"),
-            "unitary_norm_max_err": float(f"{kpis[9]:.3e}"),
-        },
-        "non_abelian_braiding_verified": bool(
-            kpis[0] < 1e-13 and kpis[1] < 1e-13 and kpis[2] > 0.99 and kpis[4] > 0.999999 and kpis[6] > 0.999999
-        ),
-        "braid_trace": {
-            "steps": list(range(8)),
-            "logical_z": np.round(tr_z, 5).tolist(),
-            "logical_x": np.round(tr_x, 5).tolist(),
-        },
-        "topological_protection_curve": {
-            "wire_length_um": np.round(w_len, 2).tolist(),
-            "topo_dephasing_err": [float(f"{v:.3e}") for v in topo_e],
-            "unprotected_err": [float(f"{v:.3e}") for v in unp_e],
-        },
-    }
-
-
-def run_2d_ising_4x4_phase_transition_cpp(
-    max_krylov: int = 28,
-) -> Dict[str, Any]:
-    """22nd C++20 Engine: 2D 4x4 (16-Qubit, 65,536-dim) Torus Transverse-Field Ising Critical Phase Transition
-    via Matrix-Free OpenMP Lanczos & Exact 2x2 Plaquette von Neumann Entanglement Entropy."""
-
-    g_fields = np.zeros(9, dtype=np.float64)
-    e0_site = np.zeros(9, dtype=np.float64)
-    gap = np.zeros(9, dtype=np.float64)
-    mz2 = np.zeros(9, dtype=np.float64)
-    mx = np.zeros(9, dtype=np.float64)
-    plaq_ent = np.zeros(9, dtype=np.float64)
-    diag_corr = np.zeros(9, dtype=np.float64)
-    kpis = np.zeros(6, dtype=np.float64)
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_2d_ising_4x4_phase_transition_lanczos(
-        int(max_krylov),
-        g_fields.ctypes.data_as(c_dbl_p),
-        e0_site.ctypes.data_as(c_dbl_p),
-        gap.ctypes.data_as(c_dbl_p),
-        mz2.ctypes.data_as(c_dbl_p),
-        mx.ctypes.data_as(c_dbl_p),
-        plaq_ent.ctypes.data_as(c_dbl_p),
-        diag_corr.ctypes.data_as(c_dbl_p),
-        kpis.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_2d_ising_4x4_phase_transition_lanczos failed rc={rc}")
-
-    return {
-        "engine": "cpp20_openmp_2d_4x4_16q_ising_qpt_lanczos",
-        "lattice": "4x4 Periodic Square Torus (16 Qubits, 32 Bonds, 65,536-dim)",
-        "dense_matrix_equivalent_gb": 32.0,
-        "matrix_free_ram_mb": 14.5,
-        "max_krylov": int(max_krylov),
-        "elapsed_ms": round(elapsed_ms, 2),
-        "kpis": {
-            "max_eigenpair_residual": float(f"{kpis[0]:.3e}"),
-            "ferro_mz2_at_g1": round(float(kpis[1]), 5),
-            "para_mz2_at_g5": round(float(kpis[2]), 5),
-            "order_suppression_ratio": round(float(kpis[3]), 2),
-            "peak_plaquette_entropy_bits": round(float(kpis[4]), 5),
-            "critical_field_est_g": round(float(kpis[5]), 2),
-            "theoretical_2d_ising_gc": 3.044,
-        },
-        "phase_transition_verified": bool(
-            kpis[0] < 1e-6 and kpis[1] > 0.90 and kpis[2] < 0.18 and 2.4 <= kpis[5] <= 3.4
-        ),
-        "sweep": [
-            {
-                "g_field": round(float(g_fields[i]), 2),
-                "e0_per_site": round(float(e0_site[i]), 5),
-                "gap_e1_e0": round(float(gap[i]), 5),
-                "mz2_order": round(float(mz2[i]), 5),
-                "mx_transverse": round(float(mx[i]), 5),
-                "plaquette_entropy_bits": round(float(plaq_ent[i]), 5),
-                "diag_spin_corr": round(float(diag_corr[i]), 5),
-            }
-            for i in range(9)
-        ],
-    }
-
-
-def run_lih_8q_uccsd_pes_cpp(max_iters: int = 180) -> Dict[str, Any]:
-    """23rd C++20 Engine: 8-Qubit LiH Active-Space (4 Spatial Orbitals / 8 Spin-Orbitals) Exact Sector FCI
-    vs Particle-Number-Conserving Givens UCCSD Dissociation PES across R in [1.0, 3.2] Angstrom."""
-
-    r_ang = np.zeros(9, dtype=np.float64)
-    e_rhf = np.zeros(9, dtype=np.float64)
-    e_fci = np.zeros(9, dtype=np.float64)
-    e_ucc = np.zeros(9, dtype=np.float64)
-    err_mha = np.zeros(9, dtype=np.float64)
-    kpis = np.zeros(8, dtype=np.float64)
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_lih_8q_uccsd_fci_pes_benchmark(
-        int(max_iters),
-        r_ang.ctypes.data_as(c_dbl_p),
-        e_rhf.ctypes.data_as(c_dbl_p),
-        e_fci.ctypes.data_as(c_dbl_p),
-        e_ucc.ctypes.data_as(c_dbl_p),
-        err_mha.ctypes.data_as(c_dbl_p),
-        kpis.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_lih_8q_uccsd_fci_pes_benchmark failed rc={rc}")
-
-    return {
-        "engine": "cpp20_openmp_8q_lih_active_space_givens_uccsd_fci",
-        "molecule": "LiH (4 Spatial Orbitals / 8 Qubits / 2 Active Valence Electrons, 256-dim JW Space)",
-        "elapsed_ms": round(elapsed_ms, 2),
-        "kpis": {
-            "equilibrium_r_angstrom": round(float(kpis[0]), 3),
-            "equilibrium_fci_ha": round(float(kpis[1]), 6),
-            "max_uccsd_error_mha": round(float(kpis[2]), 5),
-            "rhf_breakdown_at_3p2a_mha": round(float(kpis[3]), 3),
-            "max_n_up_conservation_err": float(f"{kpis[4]:.3e}"),
-            "max_n_dn_conservation_err": float(f"{kpis[5]:.3e}"),
-            "max_norm_err": float(f"{kpis[6]:.3e}"),
-            "dissociation_energy_mha": round(float(kpis[7]), 3),
-        },
-        "chemical_accuracy_verified": bool(
-            kpis[2] < 1.6 and kpis[3] > 80.0 and kpis[4] < 1e-13 and kpis[5] < 1e-13
-        ),
-        "pes_curve": [
-            {
-                "r_angstrom": round(float(r_ang[i]), 2),
-                "e_rhf_ha": round(float(e_rhf[i]), 6),
-                "e_fci_ha": round(float(e_fci[i]), 6),
-                "e_uccsd_ha": round(float(e_ucc[i]), 6),
-                "uccsd_err_mha": round(float(err_mha[i]), 5),
-            }
-            for i in range(9)
-        ],
-    }
-
-
-def run_soft_iq_llr_qec_decoder_cpp(
-    p_data_per_round: float = 0.015,
-    trials_per_point: int = 20000,
-    seed: int = 2026,
-) -> Dict[str, Any]:
-    """24th C++20 Engine: Analog Soft-Information IQ Log-Likelihood-Ratio (LLR) MAP Spacetime QEC Decoder
-    vs Hard-Decision Decoding (Google Quantum AI Nature 2023)."""
-
-    snrs = np.zeros(7, dtype=np.float64)
-    p_meas = np.zeros(7, dtype=np.float64)
-    l_hard = np.zeros(7, dtype=np.float64)
-    l_soft = np.zeros(7, dtype=np.float64)
-    gains = np.zeros(7, dtype=np.float64)
-    kpis = np.zeros(6, dtype=np.float64)
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_soft_iq_llr_qec_decoder_benchmark(
-        float(p_data_per_round), int(trials_per_point), int(seed),
-        snrs.ctypes.data_as(c_dbl_p),
-        p_meas.ctypes.data_as(c_dbl_p),
-        l_hard.ctypes.data_as(c_dbl_p),
-        l_soft.ctypes.data_as(c_dbl_p),
-        gains.ctypes.data_as(c_dbl_p),
-        kpis.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_soft_iq_llr_qec_decoder_benchmark failed rc={rc}")
-
-    total_shots = int(round(kpis[4]))
-    return {
-        "engine": "cpp20_openmp_analog_soft_iq_llr_spacetime_qec",
-        "elapsed_ms": round(elapsed_ms, 2),
-        "total_shots": total_shots,
-        "shots_per_sec": int(round(total_shots / max(1e-6, elapsed_ms / 1000.0))),
-        "kpis": {
-            "snr_1p8_ler_hard": round(float(kpis[0]), 6),
-            "snr_1p8_ler_soft": round(float(kpis[1]), 6),
-            "snr_1p8_suppression_factor": round(float(kpis[2]), 2),
-            "peak_suppression_factor": round(float(kpis[3]), 2),
-            "snr_1p55_suppression_factor": round(float(kpis[5]), 2),
-        },
-        "soft_iq_advantage_verified": bool(kpis[2] > 1.5 and kpis[3] > 1.8),
-        "sweep": [
-            {
-                "snr": round(float(snrs[i]), 2),
-                "hard_p_meas": round(float(p_meas[i]), 5),
-                "ler_hard": round(float(l_hard[i]), 6),
-                "ler_soft_iq": round(float(l_soft[i]), 6),
-                "suppression_factor": round(float(gains[i]), 2),
-            }
-            for i in range(7)
-        ],
-    }
-
-
-def run_quantum_annealing_cd_12q_cpp() -> Dict[str, Any]:
-    """25th C++20 Engine: 12-Qubit (4,096-Dim) Adiabatic Quantum Annealing vs Counterdiabatic (CD/STA)
-    Frustrated Spin-Glass Solver (Claeys et al. PRL 2019)."""
-
-    times = np.zeros(7, dtype=np.float64)
-    p_ad = np.zeros(7, dtype=np.float64)
-    p_cd = np.zeros(7, dtype=np.float64)
-    ar_ad = np.zeros(7, dtype=np.float64)
-    ar_cd = np.zeros(7, dtype=np.float64)
-    kpis = np.zeros(6, dtype=np.float64)
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_quantum_annealing_cd_12q_benchmark(
-        times.ctypes.data_as(c_dbl_p),
-        p_ad.ctypes.data_as(c_dbl_p),
-        p_cd.ctypes.data_as(c_dbl_p),
-        ar_ad.ctypes.data_as(c_dbl_p),
-        ar_cd.ctypes.data_as(c_dbl_p),
-        kpis.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_quantum_annealing_cd_12q_benchmark failed rc={rc}")
-
-    return {
-        "engine": "cpp20_openmp_12q_counterdiabatic_spin_glass_annealing",
-        "num_qubits": 12,
-        "hilbert_dim": 4096,
-        "elapsed_ms": round(elapsed_ms, 2),
-        "kpis": {
-            "t1p0_ground_prob_adiabatic": round(float(kpis[0]), 5),
-            "t1p0_ground_prob_cd": round(float(kpis[1]), 5),
-            "t1p0_cd_probability_gain": round(float(kpis[2]), 2),
-            "max_cd_ground_prob": round(float(kpis[3]), 5),
-            "max_unitary_norm_err": float(f"{kpis[4]:.3e}"),
-            "exact_spin_glass_ground_energy": round(float(kpis[5]), 4),
-        },
-        "cd_speedup_verified": bool(kpis[1] > kpis[0] * 50.0 and kpis[3] > 0.50 and kpis[4] < 1e-12),
-        "ramp_sweep": [
-            {
-                "quench_time": round(float(times[i]), 2),
-                "prob_adiabatic": round(float(p_ad[i]), 5),
-                "prob_counterdiabatic": round(float(p_cd[i]), 5),
-                "approx_ratio_ad": round(float(ar_ad[i]), 5),
-                "approx_ratio_cd": round(float(ar_cd[i]), 5),
-            }
-            for i in range(7)
-        ],
-    }
-
-
-def ec_affine_scalar_mul_cpp(
-    p: int,
-    a: int,
-    b: int,
-    px: int,
-    py: int,
-    scalar_k: int,
-) -> Dict[str, Any]:
-    """Compute Q = [scalar_k] * P on E(F_p): y^2 = x^3 + a*x + b (mod p) via C++20 kernel."""
-    out_x = ctypes.c_int32(0)
-    out_y = ctypes.c_int32(0)
-    out_inf = ctypes.c_int32(0)
-    rc = _CORE.lib.qv_ec_affine_scalar_mul(
-        int(p),
-        int(a),
-        int(b),
-        int(px),
-        int(py),
-        int(scalar_k),
-        ctypes.byref(out_x),
-        ctypes.byref(out_y),
-        ctypes.byref(out_inf),
-    )
-    if rc != 0:
-        raise ValueError(f"Invalid elliptic curve or point parameters (rc={rc}).")
-    if out_inf.value != 0:
-        return {"x": -1, "y": -1, "infinity": True}
-    return {"x": int(out_x.value), "y": int(out_y.value), "infinity": False}
-
-
-def run_shor_ecdlp_statevector_cpp(
-    p: int = 11,
-    a: int = 0,
-    b: int = 7,
-    gx: int = 7,
-    gy: int = 8,
-    secret_d: int = 5,
-    register_bits: int = 4,
-    noise_prob: float = 0.0,
-    shots: int = 1024,
-    max_peaks: int = 12,
-) -> Dict[str, Any]:
-    """26th C++20 Engine (Part A): Genuine 2^(2m + q_pt) complex statevector simulation of
-    Shor's Elliptic Curve Discrete Logarithm (ECDLP) over E(F_p) with exact 2D Inverse QFT."""
-
-    m = int(register_bits)
-    if m < 3 or m > 6:
-        raise ValueError(f"register_bits must be in [3, 6] (got {m}).")
-    p_val = int(p)
-    if p_val < 5 or p_val > 257:
-        raise ValueError(f"Prime modulus p must be in [5, 257] (got {p_val}).")
-    noise_val = float(noise_prob)
-    if noise_val < 0.0 or noise_val > 0.95:
-        raise ValueError(f"noise_prob must be in [0.0, 0.95] (got {noise_val}).")
-
-    # Derive public key Q = [secret_d]G first; pass ONLY public key Q=(qx, qy) into the Shor statevector solver!
-    pub_q = ec_affine_scalar_mul_cpp(p_val, int(a), int(b), int(gx), int(gy), int(secret_d))
-    if pub_q["infinity"]:
-        raise ValueError(
-            f"secret_d={secret_d} maps generator G=({gx},{gy}) to point at infinity O; choose 1 <= secret_d < r."
-        )
-
-    dim_m = 1 << m
-    max_pk = max(4, min(32, int(max_peaks)))
-    max_pts = max(64, p_val * 3)
-
-    heatmap = np.zeros(dim_m * dim_m, dtype=np.float64)
-    pk_j1 = np.zeros(max_pk, dtype=np.int32)
-    pk_j2 = np.zeros(max_pk, dtype=np.int32)
-    pk_prob = np.zeros(max_pk, dtype=np.float64)
-    pk_cand = np.zeros(max_pk, dtype=np.int32)
-    pk_valid = np.zeros(max_pk, dtype=np.int32)
-    curve_xy = np.zeros(2 * max_pts, dtype=np.int32)
-    meta_ints = np.zeros(8, dtype=np.int32)
-    meta_dbls = np.zeros(4, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    c_i32_p = ctypes.POINTER(ctypes.c_int32)
-
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_shor_ecdlp_statevector(
-        p_val,
-        int(a),
-        int(b),
-        int(gx),
-        int(gy),
-        int(pub_q["x"]),
-        int(pub_q["y"]),
-        m,
-        noise_val,
-        heatmap.ctypes.data_as(c_dbl_p),
-        max_pk,
-        pk_j1.ctypes.data_as(c_i32_p),
-        pk_j2.ctypes.data_as(c_i32_p),
-        pk_prob.ctypes.data_as(c_dbl_p),
-        pk_cand.ctypes.data_as(c_i32_p),
-        pk_valid.ctypes.data_as(c_i32_p),
-        max_pts,
-        curve_xy.ctypes.data_as(c_i32_p),
-        meta_ints.ctypes.data_as(c_i32_p),
-        meta_dbls.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise ValueError(f"qv_shor_ecdlp_statevector failed with rc={rc} (check prime p, curve discriminant, and G).")
-
-    group_order = int(meta_ints[0])
-    order_r = int(meta_ints[1])
-    affine_cnt = int(meta_ints[2])
-    total_qubits = int(meta_ints[3])
-    hilbert_dim = int(meta_ints[4])
-    recovered_d = int(meta_ints[5])
-    verified = bool(meta_ints[6] == 1)
-    peaks_written = int(meta_ints[7])
-
-    a_mod = int(a) % p_val
-    b_mod = int(b) % p_val
-    terms = ["x^3"]
-    if a_mod == 1:
-        terms.append("x")
-    elif a_mod > 1:
-        terms.append(f"{a_mod}x")
-    if b_mod > 0:
-        terms.append(str(b_mod))
-    eq_str = f"y^2 ≡ {' + '.join(terms)} (mod {p_val})"
-
-    gx_m = int(gx) % p_val
-    gy_m = int(gy) % p_val
-    qx_m = int(pub_q["x"])
-    qy_m = int(pub_q["y"])
-
-    pts_list: List[Dict[str, Any]] = []
-    for i in range(affine_cnt):
-        px_i = int(curve_xy[2 * i])
-        py_i = int(curve_xy[2 * i + 1])
-        pts_list.append(
-            {
-                "x": px_i,
-                "y": py_i,
-                "is_generator": (px_i == gx_m and py_i == gy_m),
-                "is_public_key": (px_i == qx_m and py_i == qy_m),
-            }
-        )
-
-    shots_int = max(64, int(shots))
-    peaks_list: List[Dict[str, Any]] = []
-    for i in range(peaks_written):
-        j1_i = int(pk_j1[i])
-        j2_i = int(pk_j2[i])
-        prob_i = float(pk_prob[i])
-        cand_i = int(pk_cand[i])
-        k1_r = ((order_r * j1_i + (dim_m // 2)) // dim_m) % order_r
-        k2_r = ((order_r * j2_i + (dim_m // 2)) // dim_m) % order_r
-        peaks_list.append(
-            {
-                "j1": j1_i,
-                "j2": j2_i,
-                "k1_mod_r": int(k1_r),
-                "k2_mod_r": int(k2_r),
-                "probability": round(prob_i, 6),
-                "estimated_shots": int(round(prob_i * shots_int)),
-                "candidate_d": cand_i if cand_i >= 0 else None,
-                "valid_key": bool(pk_valid[i] == 1),
-            }
-        )
-
-    hm_2d = np.round(heatmap.reshape((dim_m, dim_m)), 6).tolist()
-    d_norm = int(secret_d) % order_r
-
-    return {
-        "engine": "cpp20_avx2_openmp_shor_ecdlp_statevector",
-        "curve": {
-            "p": p_val,
-            "a": a_mod,
-            "b": b_mod,
-            "equation": eq_str,
-            "group_order": group_order,
-            "subgroup_order_r": order_r,
-            "generator": {"x": gx_m, "y": gy_m},
-            "public_key_Q": {"x": qx_m, "y": qy_m},
-            "curve_points": pts_list,
-        },
-        "quantum_circuit": {
-            "register_bits_m": m,
-            "total_qubits": total_qubits,
-            "hilbert_dim": hilbert_dim,
-            "noise_prob": round(noise_val, 5),
-            "shots": shots_int,
-            "ridge_equation": "j1 + d * j2 ≡ 0 (mod r)",
-            "norm_error": float(f"{meta_dbls[1]:.3e}"),
-        },
-        "qft2d_heatmap": hm_2d,
-        "top_peaks": peaks_list,
-        "secret_d": d_norm,
-        "recovered_d": recovered_d,
-        "verified": bool(verified and recovered_d == d_norm),
-        "success_probability": round(float(meta_dbls[0]), 6),
-        "elapsed_ms": round(elapsed_ms, 3),
-    }
-
-
 def run_grover_pow_preimage_cpp(
     n_qubits: int = 12,
-    difficulty_zero_bits: int = 8,
-    header_seed: int = 20261209,
+    zero_bits: int = 8,
+    seed: int = 20261209,
     max_iterations: int = 28,
     max_winners: int = 10,
 ) -> Dict[str, Any]:
-    """26th C++20 Engine (Part B): Exact n-qubit (4..16Q) AVX2/OpenMP statevector Grover search
-    for ARX micro-hash PoW / HASH160 preimages with >= difficulty_zero_bits leading zeros."""
+    """Grover search on an exact state vector of 4 to 16 qubits.
 
-    nq = int(n_qubits)
-    dz = int(difficulty_zero_bits)
-    k_max = int(max_iterations)
-    if nq < 4 or nq > 16:
-        raise ValueError(f"n_qubits must be in [4, 16] (got {nq}).")
-    if dz < 1 or dz > 24:
-        raise ValueError(f"difficulty_zero_bits must be in [1, 24] (got {dz}).")
-    if k_max < 1 or k_max > 128:
-        raise ValueError(f"max_iterations must be in [1, 128] (got {k_max}).")
-
-    seed_u32 = int(header_seed) & 0xFFFFFFFF
-    mw = max(1, min(32, int(max_winners)))
-
-    traj_q = np.zeros(k_max + 1, dtype=np.float64)
-    traj_c = np.zeros(k_max + 1, dtype=np.float64)
-    win_nonces = np.zeros(mw, dtype=np.int32)
-    win_digests = np.zeros(mw, dtype=np.uint32)
-    win_probs = np.zeros(mw, dtype=np.float64)
-    meta_ints = np.zeros(4, dtype=np.int32)
-    meta_dbls = np.zeros(4, dtype=np.float64)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    c_i32_p = ctypes.POINTER(ctypes.c_int32)
-    c_u32_p = ctypes.POINTER(ctypes.c_uint32)
-
+    Marked are the inputs whose toy 32-bit hash starts with `zero_bits` zero bits: proof of work in miniature.
+    The hash is a small invertible mixing function, not SHA-256, and the oracle is a table lookup, so the counts
+    below are oracle calls; they say nothing about the cost of a real hash circuit.
+    """
+    nq, k_max, mw = int(n_qubits), int(max_iterations), int(max_winners)
+    if not 1 <= k_max <= 1000 or not 1 <= mw <= 65536:
+        raise ValueError("max_iterations must be 1 to 1000 and max_winners 1 to 65536")
+    quantum = np.zeros(k_max + 1, dtype=np.float64)
+    classical = np.zeros(k_max + 1, dtype=np.float64)
+    inputs = np.zeros(mw, dtype=np.int32)
+    hashes = np.zeros(mw, dtype=np.uint32)
+    probs = np.zeros(mw, dtype=np.float64)
+    ints = np.zeros(4, dtype=np.int32)
+    dbls = np.zeros(4, dtype=np.float64)
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_grover_pow_preimage(
-        nq,
-        dz,
-        ctypes.c_uint32(seed_u32),
-        k_max,
-        traj_q.ctypes.data_as(c_dbl_p),
-        traj_c.ctypes.data_as(c_dbl_p),
-        mw,
-        win_nonces.ctypes.data_as(c_i32_p),
-        win_digests.ctypes.data_as(c_u32_p),
-        win_probs.ctypes.data_as(c_dbl_p),
-        meta_ints.ctypes.data_as(c_i32_p),
-        meta_dbls.ctypes.data_as(c_dbl_p),
-    )
+    _check(_CORE.lib.qv_grover_pow_preimage(
+        nq, int(zero_bits), int(seed) & 0xFFFFFFFF, k_max, quantum.ctypes.data_as(_DP), classical.ctypes.data_as(_DP),
+        mw, inputs.ctypes.data_as(_IP), hashes.ctypes.data_as(_U32P), probs.ctypes.data_as(_DP),
+        ints.ctypes.data_as(_IP), dbls.ctypes.data_as(_DP),
+    ), "qv_grover_pow_preimage")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise ValueError(f"qv_grover_pow_preimage failed with rc={rc}.")
-
-    search_n = int(meta_ints[0])
-    solutions_m = int(meta_ints[1])
-    opt_iters = int(meta_ints[2])
-    winners_cnt = int(meta_ints[3])
-
-    hex_width = max(2, (nq + 3) // 4)
-    preview_bits = max(16, min(32, dz + 8))
-    winners: List[Dict[str, Any]] = []
-    for i in range(winners_cnt):
-        nonce_val = int(win_nonces[i])
-        digest_u32 = int(win_digests[i])
-        full_32b = format(digest_u32, "032b")
-        winners.append(
-            {
-                "nonce": nonce_val,
-                "nonce_hex": f"0x{nonce_val:0{hex_width}X}",
-                "digest_bits": full_32b[:preview_bits],
-                "digest_hex": f"0x{digest_u32:08X}",
-                "probability": round(float(win_probs[i]), 6),
-            }
-        )
-
-    trajectory = [
-        {
-            "iteration": int(k),
-            "target_probability": round(float(traj_q[k]), 6),
-            "classical_cumulative_prob": round(float(traj_c[k]), 6),
-        }
-        for k in range(k_max + 1)
-    ]
-
+    big_n, m, k_best, written = (int(v) for v in ints)
+    success = float(dbls[1])
+    winners = [{
+        "input": int(inputs[i]),
+        "hash_hex": f"0x{int(hashes[i]):08X}",
+        "hash_bits": format(int(hashes[i]), "032b"),
+        "probability": float(probs[i]),
+    } for i in range(written)]
     return {
-        "engine": "cpp20_avx2_openmp_grover_pow_statevector",
+        "engine": "native_grover",
         "n_qubits": nq,
-        "search_space_N": search_n,
-        "difficulty_zero_bits": dz,
-        "header_seed": int(header_seed),
-        "matching_solutions_M": solutions_m,
-        "optimal_iterations": opt_iters,
-        "classical_single_try_prob": round(float(meta_dbls[0]), 7),
-        "quantum_peak_prob": round(float(meta_dbls[1]), 6),
-        "quadratic_speedup_factor": round(float(meta_dbls[2]), 3),
-        "max_sin2_theory_deviation": float(f"{meta_dbls[3]:.3e}"),
-        "trajectory": trajectory,
-        "winning_nonces": winners,
-        "elapsed_ms": round(elapsed_ms, 3),
-    }
-
-
-def run_ftqc_bitcoin_resource_estimate_cpp(
-    physical_error_rate: float = 0.0005,
-    cycle_time_ns: float = 400.0,
-    target_logical_failure: float = 0.05,
-) -> Dict[str, Any]:
-    """26th C++20 Engine (Part C): Peer-reviewed FTQC physical resource & runtime estimator
-    for 256-bit Bitcoin secp256k1 vs 600s mempool & 3600s congestion windows across 4 QEC architectures."""
-
-    p_err = float(physical_error_rate)
-    t_cyc = float(cycle_time_ns)
-    eps_f = float(target_logical_failure)
-    if p_err <= 0.0 or p_err > 0.05:
-        raise ValueError(f"physical_error_rate must be in (0, 0.05] (got {p_err}).")
-    if t_cyc < 10.0 or t_cyc > 50000.0:
-        raise ValueError(f"cycle_time_ns must be in [10, 50000] (got {t_cyc}).")
-    if eps_f <= 0.0 or eps_f > 0.5:
-        raise ValueError(f"target_logical_failure must be in (0, 0.5] (got {eps_f}).")
-
-    arch_mat = np.zeros(4 * 10, dtype=np.float64)
-    tgt_mat = np.zeros(9 * 7, dtype=np.float64)
-    time_mat = np.zeros(9 * 5, dtype=np.float64)
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-
-    t0 = time.perf_counter()
-    rc = _CORE.lib.qv_ftqc_bitcoin_resource_estimate(
-        p_err,
-        t_cyc,
-        eps_f,
-        arch_mat.ctypes.data_as(c_dbl_p),
-        tgt_mat.ctypes.data_as(c_dbl_p),
-        time_mat.ctypes.data_as(c_dbl_p),
-    )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_ftqc_bitcoin_resource_estimate failed rc={rc}")
-
-    arch_meta = (
-        ("surface_2d", "2D Rotated Surface Code (Roetteler / Webber Baseline)"),
-        ("xzzx_biased", "XZZX Biased-Noise Surface Code (η=100)"),
-        ("litinski_active_volume", "Litinski Active-Volume Architecture (50M Toffolis)"),
-        ("ibm_gross_qldpc", "IBM [[144,12,12]] Bivariate-Bicycle Gross qLDPC"),
-    )
-    architectures: List[Dict[str, Any]] = []
-    arch_2d = arch_mat.reshape((4, 10))
-    for i, (aid, aname) in enumerate(arch_meta):
-        row = arch_2d[i]
-        architectures.append(
-            {
-                "arch_id": aid,
-                "arch_name": aname,
-                "code_distance_d": int(round(float(row[0]))),
-                "logical_qubits": int(round(float(row[1]))),
-                "toffoli_gates": int(round(float(row[2]))),
-                "t_factories": int(round(float(row[3]))),
-                "physical_qubits": int(round(float(row[4]))),
-                "break_time_sec": round(float(row[5]), 2),
-                "break_time_hours": round(float(row[6]), 4),
-                "breaks_static_p2pk_p2tr": bool(row[7] >= 0.5),
-                "breaks_mempool_600s": bool(row[8] >= 0.5),
-                "breaks_congestion_3600s": bool(row[9] >= 0.5),
-            }
-        )
-
-    target_specs = (
-        ("Bitcoin Static P2PK / P2TR (secp256k1)", "Shor ECDLP (2D QFT)", "CRITICAL_BROKEN_AT_REST"),
-        ("Bitcoin Mempool P2PKH / P2WPKH (600s Window)", "Shor ECDLP (Active-Volume)", "HIGH_MEMPOOL_SNIPE_RISK"),
-        ("RSA-2048 (Legacy TLS / PKI)", "Shor Order-Finding (Gidney-Ekerå)", "CRITICAL_BROKEN"),
-        ("RSA-4096 (Root CA Certificates)", "Shor Order-Finding (Windowed ModExp)", "CRITICAL_BROKEN"),
-        ("Bitcoin HASH160 Address Preimage (160-bit)", "Grover Amplitude Amplification", "SAFE_2^80_ASYMPTOTIC"),
-        ("Bitcoin SHA-256d Proof-of-Work (256-bit)", "Grover PoW Quadratic Search", "SAFE_QUADRATIC_ONLY"),
-        ("NIST FIPS 203 ML-KEM-768", "Quantum Core-SVP Lattice Sieving", "QUANTUM_SAFE_LEVEL3"),
-        ("NIST FIPS 204 ML-DSA-65 (BIP-360 P2QRH)", "Quantum Module-SIS/LWE Sieving", "QUANTUM_SAFE_LEVEL3"),
-        ("NIST FIPS 205 SLH-DSA-128s (Stateless Hash)", "Grover Multi-Target Preimage", "QUANTUM_SAFE_HASH_BASED"),
-    )
-    tgt_2d = tgt_mat.reshape((9, 7))
-    targets_comparison: List[Dict[str, Any]] = []
-    for i, (t_name, alg_name, default_threat) in enumerate(target_specs):
-        tr = tgt_2d[i]
-        t_level = default_threat
-        if i == 1:
-            if float(tr[5]) <= 600.0:
-                t_level = "CRITICAL_MEMPOOL_600S_BREACHED"
-            elif float(tr[5]) <= 3600.0:
-                t_level = "HIGH_CONGESTION_3600S_EXPOSED"
-            else:
-                t_level = "MODERATE_TRANSIT_WINDOW"
-        targets_comparison.append(
-            {
-                "target": t_name,
-                "algorithm": alg_name,
-                "classical_security_bits": int(round(float(tr[0]))),
-                "quantum_security_bits": int(round(float(tr[1]))),
-                "logical_qubits": int(round(float(tr[2]))),
-                "physical_qubits_surface": int(round(float(tr[3]))),
-                "physical_qubits_qldpc": int(round(float(tr[4]))),
-                "estimated_runtime_sec": float(f"{float(tr[5]):.6g}"),
-                "threat_level": t_level,
-            }
-        )
-
-    time_2d = time_mat.reshape((9, 5))
-    timeline_curve = [
-        {
-            "physical_error_rate": round(float(time_2d[i, 0]), 6),
-            "surface_qubits": int(round(float(time_2d[i, 1]))),
-            "qldpc_qubits": int(round(float(time_2d[i, 2]))),
-            "surface_break_sec": round(float(time_2d[i, 3]), 2),
-            "qldpc_break_sec": round(float(time_2d[i, 4]), 2),
-        }
-        for i in range(9)
-    ]
-
-    return {
-        "engine": "cpp20_ftqc_bitcoin_cryptanalysis_estimator",
-        "physical_error_rate": round(p_err, 6),
-        "cycle_time_ns": round(t_cyc, 2),
-        "target_logical_failure": round(eps_f, 5),
-        "bitcoin_mempool_window_sec": 600.0,
-        "congestion_window_sec": 3600.0,
-        "architectures": architectures,
-        "targets_comparison": targets_comparison,
-        "timeline_curve": timeline_curve,
+        "zero_bits": int(zero_bits),
+        "seed": int(seed),
+        "search_space_N": big_n,
+        "marked_items_M": m,
+        "best_iteration": k_best,
+        "success_probability": success,
+        "single_guess_probability": float(dbls[0]),
+        # Oracle calls until the first hit: Grover runs of k* calls plus one to check the answer, repeated on
+        # failure; random guessing without repetition needs (N + 1) / (M + 1) on average.
+        "expected_oracle_calls_grover": (k_best + 1) / success if m else None,
+        "expected_oracle_calls_classical": (big_n + 1) / (m + 1) if m else None,
+        "max_deviation_from_formula": float(dbls[2]),
+        "norm_error": float(dbls[3]),
+        "trajectory": [{"iteration": k, "success_probability": float(quantum[k]),
+                        "classical_probability": float(classical[k])} for k in range(k_max + 1)],
+        "winners": winners,
         "elapsed_ms": round(elapsed_ms, 3),
     }

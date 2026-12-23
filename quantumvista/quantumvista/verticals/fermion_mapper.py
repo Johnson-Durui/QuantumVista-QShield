@@ -1,14 +1,12 @@
-"""
-QuantumVista Cloud v4.0 — Fermion-to-Qubit Mappers (Jordan-Wigner & Bravyi-Kitaev) + QWC Grouping
-=================================================================================================
+"""Fermion-to-qubit mappings and measurement grouping.
 
-Exact second-quantized fermionic algebra and qubit Hamiltonian compilation for quantum chemistry:
-1. Jordan-Wigner Transformation: O(n) Pauli weight preserving occupation basis.
-2. Bravyi-Kitaev Transformation: Exact Fenwick-tree binary-matrix unitary mapping (Seeley-Richard-Love
-   2012) achieving O(log n) Pauli weight with mathematically guaranteed isospectral equivalence to JW.
-3. Qubit-Wise Commuting (QWC) Graph-Coloring Grouping: Partitions M Pauli observables into K << M
-   simultaneously measurable cliques via DSATUR graph coloring, slashing QPU shot cost by 2-4x.
-4. Built-in 4-spin-orbital H2 (STO-3G, R = 0.735 A) molecular electronic Hamiltonian integrals.
+* Jordan-Wigner and Bravyi-Kitaev (Seeley, Richard and Love, 2012) transformations of
+  second-quantised Hamiltonians. Both give operators with the same spectrum; Bravyi-Kitaev
+  strings act on O(log n) qubits instead of O(n).
+* Grouping of Pauli strings that commute qubit by qubit, so that one measurement basis
+  serves a whole group (greedy DSATUR graph colouring; not guaranteed to be minimal).
+
+Pauli strings list qubit 0 first.
 """
 
 from __future__ import annotations
@@ -102,7 +100,7 @@ def _pauli_from_sets(n_qubits: int, x_set: Sequence[int], z_set: Sequence[int]) 
 
 
 def _bk_beta_matrix(n: int) -> np.ndarray:
-    """Build exact n x n Bravyi-Kitaev Fenwick-tree basis matrix beta_n over GF(2)."""
+    """Bravyi-Kitaev basis matrix beta_n over GF(2): qubit k stores the parity of the orbitals in row k."""
     m = 1
     while m < n:
         m <<= 1
@@ -154,7 +152,7 @@ def _jw_single_op(n_qubits: int, mode: int, action: int) -> PauliSum:
 
 def _bk_single_op(n_qubits: int, mode: int, action: int, beta: np.ndarray, beta_inv: np.ndarray) -> PauliSum:
     """
-    Exact Bravyi-Kitaev mapping derived via unitary basis permutation S: |n> -> |beta n (mod 2)>:
+    Bravyi-Kitaev mapping from the change of basis |n> -> |beta n (mod 2)>:
       X_j^JW -> prod_{k in {j} U U(j)} X_k
       Z_j^JW -> prod_{k in {j} U F(j)} Z_k
       prod_{i<j} Z_i^JW -> prod_{k in P(j)} Z_k
@@ -207,7 +205,7 @@ def _map_fermion_hamiltonian(
         if abs(val) >= tol:
             if abs(val.imag) > 1e-7:
                 raise ValueError(f"Non-Hermitian residual imaginary coefficient {val} on {p_str}")
-            cleaned[p_str] = round(float(val.real), 10)
+            cleaned[p_str] = float(val.real)
     return cleaned
 
 
@@ -222,7 +220,7 @@ def bravyi_kitaev_transform(terms: Sequence[FermionTerm], n_qubits: int) -> Dict
 
 
 def pauli_hamiltonian_to_matrix(pauli_ham: Dict[str, float]) -> np.ndarray:
-    """Build exact 2^n x 2^n Hermitian matrix for verification (qubit 0 = LSB)."""
+    """Dense 2^n x 2^n matrix of a Pauli sum (qubit 0 = least significant bit)."""
     if not pauli_ham:
         return np.zeros((1, 1), dtype=np.complex128)
     n = len(next(iter(pauli_ham)))
@@ -249,21 +247,15 @@ def pauli_weight_stats(pauli_ham: Dict[str, float]) -> Dict[str, float]:
     }
 
 
-# ==============================================================================
-# Qubit-Wise Commuting (QWC) Graph-Coloring Measurement Grouping
-# ==============================================================================
-
-
 def are_qwc(p1: str, p2: str) -> bool:
-    """Two Pauli strings are Qubit-Wise Commuting iff on every qubit i either matches or is 'I'."""
+    """True if on every qubit the two letters are equal or one of them is I (qubit-wise commuting)."""
     return all(c1 == "I" or c2 == "I" or c1 == c2 for c1, c2 in zip(p1, p2))
 
 
 def group_qwc_paulis(pauli_ham: Dict[str, float]) -> Dict[str, object]:
     """
-    DSATUR graph-coloring QWC grouping:
-    Nodes = non-identity Pauli terms, edges = non-QWC conflicts.
-    Every color class is a QWC clique measurable simultaneously in a single Pauli product basis!
+    Colour the graph whose edges join strings that do not commute qubit by qubit (greedy DSATUR).
+    All strings of one colour can be measured in the same product basis.
     """
     non_id = [p for p in pauli_ham if any(c != "I" for c in p)]
     m = len(non_id)
@@ -333,77 +325,15 @@ def group_qwc_paulis(pauli_ham: Dict[str, float]) -> Dict[str, object]:
     }
 
 
-# ==============================================================================
-# Built-in 4-Spin-Orbital H2 (STO-3G, R = 0.735 A) Electronic Hamiltonian
-# ==============================================================================
+def build_h2_sto3g_4q_fermion_hamiltonian(bond_length_angstrom: float = 0.735) -> Tuple[int, List[FermionTerm]]:
+    """H2 in the STO-3G basis on four spin orbitals (integrals from molecular_pes.py)."""
+    from .molecular_pes import BOHR_PER_ANGSTROM, H2, diatomic_fermion_hamiltonian, sto3g_diatomic
 
-
-def build_h2_sto3g_4q_fermion_hamiltonian() -> Tuple[int, List[FermionTerm]]:
-    """
-    Standard 4-spin-orbital H2 (STO-3G minimal basis, equilibrium bond length R = 0.735 A)
-    second-quantized electronic Hamiltonian:
-      H = E_nuc + sum_{p} h_pp a_p^dag a_p + 0.5 * sum_{pqrs} h_pqrs a_p^dag a_q^dag a_r a_s
-    Spin orbitals: 0=(sigma_g, up), 1=(sigma_g, down), 2=(sigma_u, up), 3=(sigma_u, down).
-    Reference STO-3G integrals yield exact FCI ground energy ~ -1.1373 Ha!
-    """
-    e_nuc = 0.7199689944
-    # One-electron MO integrals (diagonal in canonical Hartree-Fock basis)
-    h00 = -1.2563390730
-    h11 = -0.4718960073
-
-    # Two-electron chemist's integrals (ij|kl) in canonical MO basis (STO-3G at R=0.735 A)
-    g0000 = 0.6757101548
-    g1111 = 0.6985737227
-    g0011 = 0.6645817302  # Coulomb J_01
-    g0110 = 0.1809311998  # Exchange K_01 = pair-hopping (01|01)
-
-    terms: List[FermionTerm] = [FermionTerm(e_nuc, ())]
-
-    # 1-body terms: 0,1 -> spatial 0; 2,3 -> spatial 1
-    for p in (0, 1):
-        terms.append(FermionTerm(h00, ((p, 1), (p, 0))))
-    for p in (2, 3):
-        terms.append(FermionTerm(h11, ((p, 1), (p, 0))))
-
-    # Helper for 2-body term 0.5 * g_{pqrs} a_p^dag a_q^dag a_r a_s (physicist's <pq|sr> = (ps|qr))
-    # Spatial orbital map: orb(0)=0, orb(1)=0, orb(2)=1, orb(3)=1; spin(p)=p%2
-    def spatial(p: int) -> int:
-        return p // 2
-
-    def spin(p: int) -> int:
-        return p % 2
-
-    def chem_integral(a: int, b: int, c: int, d: int) -> float:
-        key = (a, b, c, d)
-        if key == (0, 0, 0, 0):
-            return g0000
-        if key == (1, 1, 1, 1):
-            return g1111
-        if key in ((0, 0, 1, 1), (1, 1, 0, 0)):
-            return g0011
-        if key in ((0, 1, 0, 1), (0, 1, 1, 0), (1, 0, 0, 1), (1, 0, 1, 0)):
-            return g0110
-        return 0.0
-
-    for p in range(4):
-        for q in range(4):
-            if p == q:
-                continue
-            for r in range(4):
-                for s in range(4):
-                    if r == s:
-                        continue
-                    # Spin conservation: spin(p) == spin(s) and spin(q) == spin(r)
-                    if spin(p) == spin(s) and spin(q) == spin(r):
-                        val = chem_integral(spatial(p), spatial(s), spatial(q), spatial(r))
-                        if abs(val) > 1e-12:
-                            terms.append(FermionTerm(0.5 * val, ((p, 1), (q, 1), (r, 0), (s, 0))))
-
-    return 4, terms
+    return 4, diatomic_fermion_hamiltonian(sto3g_diatomic(bond_length_angstrom * BOHR_PER_ANGSTROM, **H2))
 
 
 def compare_jw_vs_bk_h2() -> Dict[str, object]:
-    """Compare Jordan-Wigner vs Bravyi-Kitaev mappings + QWC grouping on 4-qubit H2."""
+    """Jordan-Wigner and Bravyi-Kitaev side by side on H2 (four qubits)."""
     n_q, fermion_terms = build_h2_sto3g_4q_fermion_hamiltonian()
     jw_ham = jordan_wigner_transform(fermion_terms, n_q)
     bk_ham = bravyi_kitaev_transform(fermion_terms, n_q)
@@ -416,10 +346,10 @@ def compare_jw_vs_bk_h2() -> Dict[str, object]:
     bk_qwc = group_qwc_paulis(bk_ham)
 
     return {
-        "molecule": "H2 (STO-3G, R=0.735 A, 4 spin-orbitals)",
+        "molecule": "H2, STO-3G, 0.735 angstrom, 4 spin orbitals",
         "num_qubits": n_q,
-        "exact_fci_ground_energy_ha": round(float(jw_eigs[0]), 6),
-        "isospectral_max_eigenvalue_diff": max_spec_diff,
+        "ground_energy_ha": float(jw_eigs[0]),
+        "max_spectrum_difference": max_spec_diff,
         "jordan_wigner": {
             **pauli_weight_stats(jw_ham),
             "qwc_groups_count": jw_qwc["qwc_groups_count"],
@@ -432,14 +362,13 @@ def compare_jw_vs_bk_h2() -> Dict[str, object]:
             "measurement_reduction_factor": bk_qwc["measurement_reduction_factor"],
             "hamiltonian": bk_ham,
         },
-        "scaling_8q_long_range_hopping": compare_jw_vs_bk_scaling(8),
+        "long_range_hopping_8_modes": compare_jw_vs_bk_scaling(8),
     }
 
 
 def compare_jw_vs_bk_scaling(n_modes: int = 8) -> Dict[str, object]:
     """
-    Demonstrate Bravyi-Kitaev O(log n) vs Jordan-Wigner O(n) Pauli weight scaling
-    on an n-orbital long-range fermionic hopping Hamiltonian sum_{i<j} (a_i^dag a_j + h.c.).
+    Pauli weights of both mappings for all-to-all hopping, sum_{i<j} (a_i^dag a_j + h.c.) / (4 |i - j|).
     """
     terms: List[FermionTerm] = []
     for i in range(n_modes):

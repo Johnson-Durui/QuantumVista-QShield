@@ -83,79 +83,41 @@ DP = ctypes.POINTER(ctypes.c_double)
 IP = ctypes.POINTER(ctypes.c_int32)
 U32P = ctypes.POINTER(ctypes.c_uint32)
 U8P = ctypes.POINTER(ctypes.c_uint8)
+I64P = ctypes.POINTER(ctypes.c_int64)
 
 # name -> (restype, argtypes). Every function listed here must exist in the library.
 _SIGNATURES: Dict[str, tuple] = {
+    # statevector.cpp
     "qv_core_version": (ctypes.c_char_p, []),
     "qv_core_caps": (I, []),
-    # statevector_avx2.cpp
     "qv_sv_run_circuit": (I, [I, DP, DP, IP, IP, IP, IP, DP, DP, DP, I]),
     "qv_sv_pauli_expectation": (I, [I, DP, DP, U8P, DP]),
     "qv_sv_sample_shots": (I, [I, DP, DP, I, U32, U32P]),
     # stabilizer_bitpacked.cpp
     "qv_stab_run_shots": (I, [I, IP, IP, IP, I, I, U32, U8P, I, IP]),
-    # mps_engine.cpp
-    "qv_mps_run_circuit": (I, [I, I, IP, IP, IP, DP, I, DP, DP, IP, DP, DP]),
-    # pqc_ntt_engine.cpp
-    "qv_mlkem_ntt": (I, [IP]),
-    "qv_mlkem_inv_ntt": (I, [IP]),
-    "qv_mlkem_mul_ntts": (I, [IP, IP, IP]),
-    "qv_mlkem_batch_poly_mul": (I, [I, IP, IP, IP]),
-    "qv_mldsa_ntt": (I, [IP]),
-    "qv_mldsa_inv_ntt": (I, [IP]),
-    "qv_mldsa_batch_poly_mul": (I, [I, IP, IP, IP]),
-    # surface_qec_engine.cpp
-    "qv_surface_code_monte_carlo": (I, [I, I, U8P, U8P, D, I, U64, IP, IP, DP, DP]),
-    # spacetime_qec_engine.cpp
-    "qv_spacetime_qec_monte_carlo": (I, [I, I, U8P, U8P, I, D, D, I, U64, IP, DP, DP]),
-    "qv_circuit_level_qec_monte_carlo": (I, [I, I, U8P, U8P, I, D, I, U64, IP, DP, DP]),
-    # qldpc_bposd_engine.cpp
-    "qv_qldpc_bposd_monte_carlo": (I, [I, I, I, U8P, U8P, D, I, I, I, U64, IP, IP, DP]),
     # density_matrix_engine.cpp
     "qv_dm_run_noisy_circuit": (I, [I, DP, DP, IP, IP, IP, IP, DP, DP, DP, I, D, D, D, D, D, D, DP, DP]),
+    # mpo_noisy_engine.cpp
+    "qv_mpo_run_noisy_circuit": (I, [I, I, IP, IP, IP, DP, I, D, D, D, D, D, D, DP, DP, IP, DP, DP, DP]),
+    # mps_engine.cpp
+    "qv_mps_run_circuit": (I, [I, I, IP, IP, IP, DP, I, DP, DP, IP, DP, DP]),
+    # tebd_spin_chain.cpp
+    "qv_tebd_spin_chain_dynamics": (I, [I, I, I, D, D, D, D, I, DP, DP, DP, DP, IP]),
+    # lanczos_pauli.cpp
+    "qv_lanczos_pauli": (I, [I, I, DP, U8P, I, I, D, U64, DP, DP, IP, DP, IP]),
     # vqa_gradient_engine.cpp
     "qv_vqa_energy_and_grad": (I, [I, I, I, DP, I, DP, U8P, DP, DP]),
     "qv_vqa_optimize_vqe_adam": (I, [I, I, I, I, DP, U8P, D, I, DP, DP, DP]),
-    # mpo_noisy_engine.cpp
-    "qv_mpo_run_noisy_circuit": (I, [I, I, IP, IP, IP, DP, I, D, D, D, D, D, D, DP, DP, DP, IP, DP, DP, DP]),
-    # pauli_twirling_engine.cpp
-    "qv_pauli_twirl_ptm_analyze": (I, [D, D, D, D, DP, DP, DP, DP]),
-    "qv_randomized_compiling_depth_bench": (I, [IP, I, I, D, D, D, D, U64, DP, DP, DP, DP]),
-    # dmrg_and_tebd_engine.cpp
-    "qv_tebd_spin_chain_dynamics": (I, [I, I, I, D, D, D, D, I, DP, DP, DP, IP]),
-    # lanczos_pauli.cpp
-    "qv_lanczos_pauli": (I, [I, I, DP, U8P, I, I, D, U64, DP, DP, IP, DP, IP]),
-    # magic_state_distill_engine.cpp
-    "qv_magic_state_15to1_monte_carlo": (I, [DP, I, I, U64, DP, DP, DP]),
-    "qv_color_code_qec_monte_carlo": (I, [DP, I, I, U64, DP, DP, IP]),
-    # bosonic_gkp_cat_engine.cpp
-    "qv_bosonic_gkp_cat_wigner_and_qec": (I, [I, D, I, D, DP, DP, DP, DP, DP, DP, DP, DP]),
-    # rydberg_neutral_atom_engine.cpp
-    "qv_rydberg_udmis_evolve": (I, [I, DP, DP, D, D, D, D, D, I, DP, DP, IP, DP]),
-    "qv_rydberg_z2_phase_sweep": (I, [I, D, D, D, DP, I, DP, DP, DP]),
-    # fermion_hubbard_trotter.cpp
-    "qv_fermi_hubbard_12q_mott_quench": (I, [DP, I, I, D, DP, DP, DP, DP, DP, DP]),
-    # floquet_time_crystal_engine.cpp
-    "qv_floquet_discrete_time_crystal_12q": (I, [I, I, D, I, U64, DP, DP, DP, DP, DP, DP, DP, DP]),
-    # quantum_boltzmann_qbm.cpp
-    "qv_quantum_gibbs_tfd_and_qbm": (I, [D, I, D, DP, DP, DP, DP, DP, DP]),
-    # bose_hubbard_boson_sampling.cpp
-    "qv_photonic_boson_sampling_benchmark": (I, [I, U64, IP, DP, DP, DP, DP, DP, DP]),
-    # topological_majorana_braiding.cpp
-    "qv_majorana_topological_braiding_benchmark": (I, [D, D, DP, DP, DP, DP, DP, DP]),
-    # tensor_network_peps_2d.cpp
-    "qv_2d_ising_4x4_phase_transition_lanczos": (I, [I, DP, DP, DP, DP, DP, DP, DP, DP]),
-    # quantum_chemistry_uccsd_engine.cpp
-    "qv_lih_8q_uccsd_fci_pes_benchmark": (I, [I, DP, DP, DP, DP, DP, DP]),
-    # qec_neural_mwpm_fusion.cpp
-    "qv_soft_iq_llr_qec_decoder_benchmark": (I, [D, I, U64, DP, DP, DP, DP, DP, DP]),
-    # quantum_annealing_spin_glass.cpp
-    "qv_quantum_annealing_cd_12q_benchmark": (I, [DP, DP, DP, DP, DP, DP]),
-    # shor_ecdlp_grover_engine.cpp
-    "qv_ec_affine_scalar_mul": (I, [I, I, I, I, I, I, IP, IP, IP]),
-    "qv_shor_ecdlp_statevector": (I, [I, I, I, I, I, I, I, I, D, DP, I, IP, IP, DP, IP, IP, I, IP, IP, DP]),
+    # surface_qec_engine.cpp
+    "qv_surface_code_monte_carlo": (I, [I, I, U8P, U8P, D, I, U64, IP, IP, DP, DP]),
+    "qv_mwpm_decode": (I, [I, I, U8P, U8P, I, D, D, U8P, I, DP, U8P]),
+    "qv_min_cost_perfect_matching": (I, [I, I64P, IP, I64P]),
+    # phenomenological_qec.cpp
+    "qv_phenomenological_qec_monte_carlo": (I, [I, I, U8P, U8P, I, D, D, I, U64, IP, DP, DP]),
+    # qldpc_bposd_engine.cpp
+    "qv_qldpc_bposd_monte_carlo": (I, [I, I, I, U8P, U8P, D, I, I, I, U64, IP, IP, IP, DP]),
+    # grover_search.cpp
     "qv_grover_pow_preimage": (I, [I, I, U32, I, DP, DP, I, IP, U32P, DP, IP, DP]),
-    "qv_ftqc_bitcoin_resource_estimate": (I, [D, D, D, DP, DP, DP]),
     # shor_ecdlp.cpp
     "qv_ec_points": (I, [I, I, I, IP, I]),
     "qv_ec_mul": (I, [I, I, I, I, I, I, IP, IP]),

@@ -4,9 +4,13 @@
 // noise channels are those of density_matrix_engine.cpp (one-qubit
 // depolarizing, two-qubit 15-Pauli depolarizing, T1 and dephasing; RZ carries
 // no noise). Two-qubit gates must act on neighbouring qubits; after each one
-// the bond is cut back to chi_max singular values (the discarded weight is
-// summed in the truncation error). Without truncation the result equals the
-// density-matrix engine (tests/test_density_matrix_exact.py checks it).
+// the bond is cut back to chi_max singular values of the two-site block.
+// Without truncation the result equals the density-matrix engine
+// (tests/test_density_matrix_exact.py checks it). With truncation it is an
+// approximation: the network is not kept in canonical form, so the cut is not
+// the best possible one and `out_truncated_weight` (the discarded fractions of
+// the local blocks, summed) says whether anything was cut, not how large the
+// error is. Compare two values of chi_max to judge that.
 
 #include <algorithm>
 #include <cmath>
@@ -157,14 +161,12 @@ struct NoisyMpoState {
     int n = 0;
     int chi_max = 16;
     std::vector<MpoSite> sites;
-    std::vector<double> op_entropy;
-    double cumulative_trunc_error = 0.0;
+    double truncated_weight = 0.0;
 
     NoisyMpoState(int num_qubits, int max_bond)
         : n(num_qubits),
           chi_max(max_bond),
-          sites(static_cast<size_t>(num_qubits)),
-          op_entropy(static_cast<size_t>(std::max(0, num_qubits - 1)), 0.0) {
+          sites(static_cast<size_t>(num_qubits)) {
         for (int i = 0; i < n; ++i) {
             sites[static_cast<size_t>(i)].dl = 1;
             sites[static_cast<size_t>(i)].dr = 1;
@@ -211,7 +213,7 @@ struct NoisyMpoState {
         apply_1q_super(q, S);
     }
 
-    // Exact 1Q depolarizing channel matching density_matrix_engine.cpp
+    // One-qubit depolarizing channel, as in density_matrix_engine.cpp
     void apply_depol_1q(int q, double p) {
         if (p <= 0.0) return;
         const double keep = 1.0 - (2.0 / 3.0) * p;
@@ -236,7 +238,7 @@ struct NoisyMpoState {
         }
     }
 
-    // Exact 1Q T1 + T_phi relaxation channel matching density_matrix_engine.cpp
+    // T1 and pure dephasing, as in density_matrix_engine.cpp
     void apply_t1_tphi_1q(int q, double gamma_t1, double damp_off) {
         if (gamma_t1 <= 0.0 && damp_off >= 1.0 - 1e-15) return;
         const double keep11 = 1.0 - gamma_t1;
@@ -259,7 +261,7 @@ struct NoisyMpoState {
     }
 
     // Apply nearest-neighbor 2Q gate G (4x4 unitary in |r0, r1> basis) on (q, q+1)
-    // plus optional local 2Q noise BEFORE SVD truncation (maximizes SVD accuracy!).
+    // followed by its noise, then truncate the bond.
     void apply_2q_nn_noisy(
         int q,
         const cd G[16],
@@ -385,7 +387,7 @@ struct NoisyMpoState {
             }
         }
 
-        // 3. Complex SVD + truncation WITHOUT Frobenius renormalization (preserves Tr(rho) = 1!)
+        // 3. SVD and truncation. No rescaling: observables are divided by the trace at the end.
         std::vector<cd> U_svd, Vdag_svd;
         std::vector<double> S;
         mpo_complex_jacobi_svd(mat, rows, cols, U_svd, S, Vdag_svd);
@@ -403,20 +405,10 @@ struct NoisyMpoState {
         }
         keep = std::max(1, keep);
         if (norm2_all > 1e-30) {
-            const double rel_trunc = std::max(0.0, (norm2_all - norm2_keep) / norm2_all);
-            cumulative_trunc_error += rel_trunc;
+            truncated_weight += std::max(0.0, (norm2_all - norm2_keep) / norm2_all);
         }
 
-        // Operator entanglement entropy across bond q
-        double ent = 0.0;
-        const double inv_n2 = 1.0 / std::max(1e-30, norm2_keep);
-        for (int k = 0; k < keep; ++k) {
-            const double p = (S[static_cast<size_t>(k)] * S[static_cast<size_t>(k)]) * inv_n2;
-            if (p > 1e-15) ent -= p * std::log2(p);
-        }
-        op_entropy[static_cast<size_t>(q)] = ent;
-
-        // Left site = U (isometric), Right site = diag(S) * Vdag (exact singular values preserved!)
+        // Left tensor = U, right tensor = diag(S) V^dagger.
         sites[static_cast<size_t>(q)].dl = dl;
         sites[static_cast<size_t>(q)].dr = keep;
         sites[static_cast<size_t>(q)].data.resize(static_cast<size_t>(dl) * 4 * static_cast<size_t>(keep));
@@ -439,7 +431,7 @@ struct NoisyMpoState {
         }
     }
 
-    // Exact O(n * chi^2) Trace Tr(rho), <Z_q>, and <Z_q Z_{q+1}>
+    // Tr(rho), <Z_q> and <Z_q Z_{q+1}> (both divided by the trace)
     double compute_trace_and_z(double* out_z, double* out_zz) const {
         // Left prefix vectors L_tr[q] of length sites[q].dl
         std::vector<std::vector<cd>> L_tr(static_cast<size_t>(n) + 1);
@@ -532,7 +524,7 @@ struct NoisyMpoState {
         return trace_val;
     }
 
-    // Exact Purity Tr(rho^2) = <vec(rho) | vec(rho)> via O(n * chi^3) transfer contraction
+    // Purity Tr(rho^2)
     double compute_purity() const {
         std::vector<cd> env_l = {cd(1.0, 0.0)};
         for (int q = 0; q < n; ++q) {
@@ -589,14 +581,13 @@ QV_API int32_t qv_mpo_run_noisy_circuit(
     double gate_2q_ns,
     double* out_z_exp,         // [num_qubits]
     double* out_zz_exp,        // [num_qubits - 1]
-    double* out_op_entropy,    // [num_qubits - 1]
     int32_t* out_bond_dims,    // [num_qubits - 1]
     double* out_trace,         // [1]
     double* out_purity,        // [1]
-    double* out_trunc_error    // [1]
+    double* out_truncated_weight  // [1], 0 when nothing was cut
 ) {
-    if (!out_z_exp || !out_zz_exp || !out_op_entropy || !out_bond_dims || !out_trace || !out_purity ||
-        !out_trunc_error || num_qubits < 2 || num_qubits > 128 || chi_max < 1 || chi_max > 64 || num_ops < 0) {
+    if (!out_z_exp || !out_zz_exp || !out_bond_dims || !out_trace || !out_purity || !out_truncated_weight ||
+        num_qubits < 2 || num_qubits > 128 || chi_max < 1 || chi_max > 64 || num_ops < 0) {
         return QV_ERR_ARG;
     }
     if (num_ops > 0 && (!op_codes || !q0 || !q1 || !theta)) return QV_ERR_ARG;
@@ -671,7 +662,7 @@ QV_API int32_t qv_mpo_run_noisy_circuit(
                 u[0] = cd(c, -s); u[1] = 0; u[2] = 0; u[3] = cd(c, s);
             }
             mpo.apply_1q_unitary(a, u);
-            if (op != 12) {  // Virtual-Z is noiseless
+            if (op != 12) {  // RZ is a frame change: no noise
                 mpo.apply_depol_1q(a, p_depol_1q);
                 mpo.apply_t1_tphi_1q(a, g1_1q, doff_1q);
             }
@@ -680,9 +671,8 @@ QV_API int32_t qv_mpo_run_noisy_circuit(
 
     *out_trace = mpo.compute_trace_and_z(out_z_exp, out_zz_exp);
     *out_purity = mpo.compute_purity();
-    *out_trunc_error = mpo.cumulative_trunc_error;
+    *out_truncated_weight = mpo.truncated_weight;
     for (int i = 0; i < num_qubits - 1; ++i) {
-        out_op_entropy[i] = mpo.op_entropy[static_cast<size_t>(i)];
         out_bond_dims[i] = mpo.sites[static_cast<size_t>(i)].dr;
     }
     if (!std::isfinite(*out_trace) || !std::isfinite(*out_purity)) return QV_ERR_NUMERIC;

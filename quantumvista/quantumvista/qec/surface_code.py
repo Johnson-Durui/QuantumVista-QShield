@@ -1,24 +1,21 @@
-"""
-QuantumVista Cloud v4.0 QEC — 2D Rotated Surface Code [[d^2, 1, d]] Lattice & Syndrome Engine
-=============================================================================================
+"""Rotated surface code [[d^2, 1, d]]: layout, check matrices, syndromes and decoding graphs.
 
-严格数学构造任意奇数码距 d ∈ {3, 5, 7} 的二维旋转表面码 (Rotated Surface Code):
-  - d = 3 :  9 数据比特 +  8 稳定子 = 17 物理比特 (容错纠正任意 t = 1 比特 X/Y/Z 错误)
-  - d = 5 : 25 数据比特 + 24 稳定子 = 49 物理比特 (容错纠正任意 t = 2 比特 X/Y/Z 错误)
-  - d = 7 : 49 数据比特 + 48 稳定子 = 97 物理比特 (容错纠正任意 t = 3 比特 X/Y/Z 错误)
+  d = 3:  9 data qubits +  8 checks = 17 qubits, corrects any single error
+  d = 5: 25 data qubits + 24 checks = 49 qubits, corrects any two errors
+  d = 7: 49 data qubits + 48 checks = 97 qubits, corrects any three errors
+  d = 9: 81 data qubits + 80 checks = 161 qubits, corrects any four errors
 
-核心数学性质严格自检：
-  1. CSS 对易条件：H_X @ H_Z^T == 0 (mod 2)
-  2. 逻辑算符对易性：H_Z @ X_L^T == 0, H_X @ Z_L^T == 0, X_L @ Z_L^T == 1 (mod 2)
-  3. 完整二维/三维时空解码图 (Z-Syndrome Graph 解 X 错，X-Syndrome Graph 解 Z 错)，
-     每颗数据比特精确对应解码图中的一条边（连接两个相邻稳定子或一个边界稳定子到虚拟边界 B）！
+The constructor checks that X and Z checks commute, that the logical operators commute with every check, and
+that they anticommute with each other. In the decoding graph of either kind of check every data qubit is one
+edge: between the two checks it belongs to, or between its only check and the boundary node.
 """
 
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -48,11 +45,11 @@ class DecodingGraph:
 
 
 class RotatedSurfaceCode:
-    """精确二维旋转表面码 [[d^2, 1, d]] 几何、校验矩阵、伴随式提取与解码图引擎."""
+    """Rotated surface code of odd distance 3 to 9."""
 
     def __init__(self, distance: int = 3) -> None:
         if distance < 3 or distance % 2 == 0 or distance > 9:
-            raise ValueError(f"Rotated Surface Code 码距 d 必须为 3, 5, 7 或 9 (当前 {distance})")
+            raise ValueError(f"the distance must be 3, 5, 7 or 9, not {distance}")
         self.d = distance
         self.num_data = distance * distance
         self.z_plaquettes: List[Plaquette] = []
@@ -124,7 +121,7 @@ class RotatedSurfaceCode:
         # 1. H_X H_Z^T == 0 (mod 2)
         comm = (self.hx @ self.hz.T) % 2
         if int(np.sum(comm)) != 0:
-            raise AssertionError("CSS commutation invariant H_X H_Z^T = 0 violated!")
+            raise AssertionError("X and Z checks do not commute")
         # 2. Logical operators commute with stabilizers and anticommute with each other
         lx = np.zeros(self.num_data, dtype=np.uint8)
         lz = np.zeros(self.num_data, dtype=np.uint8)
@@ -155,7 +152,7 @@ class RotatedSurfaceCode:
             adj[u].append((v, q))
             adj[v].append((u, q))
 
-        # Precompute exact BFS all-pairs shortest paths (unweighted = uniform Manhattan distance)
+        # Shortest paths between all pairs of nodes (every edge has length 1).
         total_v = n_stabs + 1
         dist_matrix = [[999] * total_v for _ in range(total_v)]
         path_qubits: Dict[Tuple[int, int], Tuple[int, ...]] = {}
@@ -195,7 +192,7 @@ class RotatedSurfaceCode:
         )
 
     def extract_syndromes(self, x_err: np.ndarray, z_err: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """提取 Z-稳定子伴随式 (抓 X 错) 与 X-稳定子伴随式 (抓 Z 错)."""
+        """Outcomes of the Z checks (which see X errors) and of the X checks (which see Z errors)."""
         z_syn = (self.hz @ x_err.astype(np.uint8)) % 2
         x_syn = (self.hx @ z_err.astype(np.uint8)) % 2
         return z_syn.astype(np.uint8), x_syn.astype(np.uint8)
@@ -207,10 +204,10 @@ class RotatedSurfaceCode:
         x_corr: np.ndarray,
         z_corr: np.ndarray,
     ) -> Dict[str, Any]:
-        """校验纠错后残余误差是否引起逻辑 X 翻转 (与 Z_L 反对易) 或逻辑 Z 翻转 (与 X_L 反对易)."""
+        """Does the error times the correction leave the code space, or act as a logical X or Z?"""
         res_x = (x_err ^ x_corr) & 1
         res_z = (z_err ^ z_corr) & 1
-        # Verify residual syndrome is zero (valid recovery returns to code space!)
+        # A valid correction leaves no violated check.
         rem_z_syn, rem_x_syn = self.extract_syndromes(res_x, res_z)
         in_codespace = (int(np.sum(rem_z_syn)) == 0) and (int(np.sum(rem_x_syn)) == 0)
 
@@ -224,7 +221,7 @@ class RotatedSurfaceCode:
         }
 
     def lattice_layout_dict(self) -> Dict[str, Any]:
-        """返回完整前端可点击渲染的 2D 表面码几何坐标与稳定子拓扑."""
+        """Positions of qubits and checks for drawing."""
         return {
             "distance": self.d,
             "num_data_qubits": self.num_data,
@@ -244,3 +241,9 @@ class RotatedSurfaceCode:
             "logical_x_qubits": list(self.logical_x_qubits),
             "logical_z_qubits": list(self.logical_z_qubits),
         }
+
+
+@lru_cache(maxsize=None)
+def get_surface_code(distance: int = 3) -> RotatedSurfaceCode:
+    """The code of the given distance (built once, then shared; do not modify it)."""
+    return RotatedSurfaceCode(distance=distance)

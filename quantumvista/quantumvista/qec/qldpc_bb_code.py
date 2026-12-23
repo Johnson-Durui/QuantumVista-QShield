@@ -1,21 +1,15 @@
-"""
-QuantumVista Cloud v4.4 QEC — IBM Nature 2024 Bivariate Bicycle (BB) Quantum LDPC Codes
-=======================================================================================
+"""Bivariate bicycle codes (Bravyi, Cross, Gambetta, Maslov, Rall and Yoder, Nature 627, 778, 2024).
 
-Exact algebraic CSS code construction over the abelian group algebra F_2[x, y] / (x^l - 1, y^m - 1)
-following Bravyi, Cross, Gambetta, Maslov, Rall, Yoder (Nature 627, 778-782, 2024):
-  "High-threshold and low-overhead fault-tolerant quantum memory"
+CSS codes built from two polynomials A and B over F2[x, y] / (x^l - 1, y^m - 1):
 
-Supports BOTH landmark IBM Bivariate Bicycle codes:
-  - [[72, 12, 6]]   : l=6,  m=6, A = x^3 + y + y^2, B = y^3 + x + x^2  (144 total data+ancilla qubits)
-  - [[144, 12, 12]] : l=12, m=6, A = x^3 + y + y^2, B = y^3 + x + x^2  ("Gross Code", 288 total qubits)
+  [[72, 12, 6]]     l = 6,  m = 6
+  [[144, 12, 12]]   l = 12, m = 6, the "gross" code
+  A = x^3 + y + y^2,  B = y^3 + x + x^2 for both
 
-Key mathematical invariants verified at construction:
-  1. CSS commutativity: H_X @ H_Z^T == 0 (mod 2)
-  2. LDPC weight-6 sparsity: every check touches exactly 6 data qubits, every data qubit touches 6 checks!
-  3. Exact logical dimension k = n - rank_F2(H_X) - rank_F2(H_Z) == 12
-  4. Exact GF(2) logical operator synthesis L_Z in ker(H_X) \ rowspace(H_Z)
-  5. High-throughput C++20 OpenMP Normalized Min-Sum BP + OSD-1 Combination Sweep Monte Carlo decoding!
+The constructor checks that X and Z checks commute and computes the number of logical qubits
+k = n - rank(H_X) - rank(H_Z) and a basis of logical Z operators by elimination over GF(2). The distance is
+quoted from the paper, not computed. Decoding (belief propagation with ordered-statistics post-processing)
+runs in the native engine `qldpc_bposd_engine`.
 """
 
 from __future__ import annotations
@@ -26,36 +20,35 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 
+from ..simulators.cpp_engine import run_qldpc_bposd_cpp
+
 
 @dataclass(frozen=True)
 class BBCodeSpec:
     name: str
     ell: int
     m: int
-    a_terms: Tuple[Tuple[int, int], ...]  # list of (x_pow, y_pow)
+    a_terms: Tuple[Tuple[int, int], ...]  # (power of x, power of y)
     b_terms: Tuple[Tuple[int, int], ...]
-    distance_known: int
-    equivalent_surface_code_d: int
+    published_distance: int
 
 
 BB_CODE_SPECS: Dict[str, BBCodeSpec] = {
     "bb_72_12_6": BBCodeSpec(
-        name="[[72, 12, 6]] Bivariate Bicycle qLDPC",
+        name="[[72, 12, 6]] bivariate bicycle code",
         ell=6,
         m=6,
         a_terms=((3, 0), (0, 1), (0, 2)),
         b_terms=((0, 3), (1, 0), (2, 0)),
-        distance_known=6,
-        equivalent_surface_code_d=7,
+        published_distance=6,
     ),
     "bb_144_12_12_gross": BBCodeSpec(
-        name="[[144, 12, 12]] IBM Gross Code (Nature 2024)",
+        name="[[144, 12, 12]] bivariate bicycle code (gross code)",
         ell=12,
         m=6,
         a_terms=((3, 0), (0, 1), (0, 2)),
         b_terms=((0, 3), (1, 0), (2, 0)),
-        distance_known=12,
-        equivalent_surface_code_d=11,
+        published_distance=12,
     ),
 }
 
@@ -69,7 +62,7 @@ def _cyclic_shift(size: int, power: int) -> np.ndarray:
 
 
 def _gf2_rref(mat: np.ndarray) -> Tuple[np.ndarray, List[int]]:
-    """Exact Reduced Row Echelon Form over GF(2), returning (rref_matrix, pivot_cols)."""
+    """Reduced row echelon form over GF(2) without zero rows, and its pivot columns."""
     a = (np.asarray(mat, dtype=np.uint8) & 1).copy()
     rows, cols = a.shape
     pivots: List[int] = []
@@ -96,7 +89,7 @@ def _gf2_rref(mat: np.ndarray) -> Tuple[np.ndarray, List[int]]:
 
 
 def _gf2_nullspace(mat: np.ndarray) -> np.ndarray:
-    """Compute exact GF(2) basis of ker(mat) as rows of a uint8 matrix."""
+    """Basis of the kernel over GF(2), one vector per row."""
     rref, pivots = _gf2_rref(mat)
     cols = mat.shape[1]
     piv_set = set(pivots)
@@ -111,7 +104,7 @@ def _gf2_nullspace(mat: np.ndarray) -> np.ndarray:
 
 
 def _gf2_quotient_basis(subspace_rows: np.ndarray, full_basis: np.ndarray) -> np.ndarray:
-    """Return vectors from full_basis that are linearly independent modulo rowspace(subspace_rows)."""
+    """The vectors of full_basis that are independent modulo the row space of subspace_rows."""
     rref_sub, piv_sub = _gf2_rref(subspace_rows)
     cur_rows = list(rref_sub)
     cur_pivs = list(piv_sub)
@@ -134,11 +127,11 @@ def _gf2_quotient_basis(subspace_rows: np.ndarray, full_basis: np.ndarray) -> np
 
 
 class BivariateBicycleCode:
-    """Algebraic IBM Bivariate Bicycle Quantum LDPC Code with exact H_X, H_Z, and L_Z."""
+    """Check matrices H_X, H_Z and logical Z operators of one of the codes above."""
 
     def __init__(self, spec_id: str = "bb_144_12_12_gross") -> None:
         if spec_id not in BB_CODE_SPECS:
-            raise ValueError(f"Unknown BB code '{spec_id}'. Choose from {list(BB_CODE_SPECS)}.")
+            raise ValueError(f"unknown code {spec_id!r}; choose one of {', '.join(BB_CODE_SPECS)}")
         self.spec_id = spec_id
         self.spec = BB_CODE_SPECS[spec_id]
         ell, m = self.spec.ell, self.spec.m
@@ -161,10 +154,10 @@ class BivariateBicycleCode:
         self.hx = np.hstack([mat_a, mat_b]).astype(np.uint8)
         self.hz = np.hstack([mat_b.T, mat_a.T]).astype(np.uint8)
 
-        # Verify exact CSS orthogonality H_X @ H_Z^T == 0 (mod 2)
+        # X and Z checks must commute.
         comm = (self.hx.astype(np.int32) @ self.hz.T.astype(np.int32)) % 2
         if int(np.sum(comm)) != 0:
-            raise RuntimeError("CSS commutativity check failed for Bivariate Bicycle code!")
+            raise RuntimeError("X and Z checks do not commute")
 
         _, piv_x = _gf2_rref(self.hx)
         _, piv_z = _gf2_rref(self.hz)
@@ -172,7 +165,7 @@ class BivariateBicycleCode:
         self.rank_hz = len(piv_z)
         self.num_logical = self.num_data - self.rank_hx - self.rank_hz
 
-        # Exact logical Z operators: L_Z in ker(H_X) \ rowspace(H_Z) (detect logical X failures!)
+        # Logical Z operators commute with every X check and are not products of Z checks.
         ker_hx = _gf2_nullspace(self.hx)
         self.logical_z = _gf2_quotient_basis(self.hz, ker_hx)
         assert self.logical_z.shape[0] == self.num_logical
@@ -181,28 +174,18 @@ class BivariateBicycleCode:
         self.qubit_degree = int(np.sum(self.hz[:, 0])) + int(np.sum(self.hx[:, 0]))
 
     def summary(self) -> Dict[str, Any]:
-        d_sc = self.spec.equivalent_surface_code_d
-        sc_qubits_per_logical = 2 * d_sc * d_sc - 1
-        sc_total_for_k = sc_qubits_per_logical * self.num_logical
         return {
             "spec_id": self.spec_id,
             "name": self.spec.name,
             "n_data_qubits": self.num_data,
             "k_logical_qubits": self.num_logical,
-            "distance_known": self.spec.distance_known,
+            "published_distance": self.spec.published_distance,
             "total_physical_qubits": self.total_physical_qubits,
-            "encoding_rate_k_over_n": round(self.num_logical / self.num_data, 5),
+            "encoding_rate_k_over_n": self.num_logical / self.num_data,
             "check_weight": self.check_weight,
-            "tanner_qubit_degree": self.qubit_degree,
+            "checks_per_qubit": self.qubit_degree,
             "rank_hx": self.rank_hx,
             "rank_hz": self.rank_hz,
-            "css_commutativity_verified": True,
-            "surface_code_comparison": {
-                "equivalent_surface_code_distance": d_sc,
-                "surface_code_qubits_for_12_logical": sc_total_for_k,
-                "bb_qldpc_total_qubits": self.total_physical_qubits,
-                "physical_qubit_reduction_factor": round(sc_total_for_k / self.total_physical_qubits, 2),
-            },
         }
 
 
@@ -222,57 +205,37 @@ def run_qldpc_bposd_study(
     max_bp_iters: int = 40,
     seed: int = 2026,
 ) -> Dict[str, Any]:
-    """
-    Run C++20 OpenMP Normalized Min-Sum BP + OSD-1 Combination Sweep on IBM's Bivariate Bicycle qLDPC code,
-    directly comparing pure BP vs BP+OSD-1 logical block error rates and overhead vs Surface Code!
-    """
-    from ..simulators.cpp_engine import run_qldpc_bposd_cpp
+    """Block error rate of belief propagation alone and with ordered-statistics decoding, on the same errors.
 
+    Code-capacity noise: independent X errors, perfect syndrome measurement. A trial fails if any of the k
+    logical qubits is wrong.
+    """
+    if not error_rates:
+        raise ValueError("give at least one error rate")
     t0 = time.perf_counter()
     code = get_bb_qldpc_code(spec_id)
     curve: List[Dict[str, Any]] = []
-    total_shots = 0
-
     for idx, p in enumerate(error_rates):
-        res_osd = run_qldpc_bposd_cpp(
-            code.hz,
-            code.logical_z,
-            p_error=float(p),
-            max_bp_iters=max_bp_iters,
-            enable_osd=True,
-            num_trials=trials_per_point,
-            seed=seed + idx * 17,
+        with_osd, bp_only = (
+            run_qldpc_bposd_cpp(
+                code.hz, code.logical_z, p_error=float(p), max_bp_iters=max_bp_iters, enable_osd=osd,
+                num_trials=trials_per_point, seed=int(seed) + idx * 17,
+            )
+            for osd in (True, False)
         )
-        res_bp_only = run_qldpc_bposd_cpp(
-            code.hz,
-            code.logical_z,
-            p_error=float(p),
-            max_bp_iters=max_bp_iters,
-            enable_osd=False,
-            num_trials=trials_per_point,
-            seed=seed + idx * 17,
-        )
-        total_shots += 2 * trials_per_point
-        curve.append(
-            {
-                "p_error": float(p),
-                "bp_only_block_ler": res_bp_only["logical_block_error_rate"],
-                "bposd1_block_ler": res_osd["logical_block_error_rate"],
-                "per_logical_qubit_ler": round(
-                    1.0 - (1.0 - min(0.999999, res_osd["logical_block_error_rate"])) ** (1.0 / code.num_logical),
-                    6,
-                ),
-                "bp_convergence_rate": res_osd["bp_convergence_rate"],
-                "bposd1_avg_decode_us": res_osd["avg_decode_us"],
-                "trials_per_sec": res_osd["trials_per_sec"],
-            }
-        )
-
+        curve.append({
+            "p": float(p),
+            "bp_only_block_error_rate": bp_only["logical_block_error_rate"],
+            "bp_only_ci95": bp_only["logical_block_error_rate_ci95"],
+            "bposd_block_error_rate": with_osd["logical_block_error_rate"],
+            "bposd_ci95": with_osd["logical_block_error_rate_ci95"],
+            "bp_convergence_rate": with_osd["bp_convergence_rate"],
+        })
     return {
-        "engine": "cpp20_openmp_minsum_bp_osd1",
+        "engine": "native_qldpc_bp_osd",
+        "noise_model": "code capacity: independent X errors, perfect syndrome measurement",
         "code": code.summary(),
-        "trials_per_point": trials_per_point,
-        "total_decodes": total_shots,
+        "trials_per_point": int(trials_per_point),
         "curve": curve,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
     }
