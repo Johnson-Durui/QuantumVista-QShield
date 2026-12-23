@@ -10,8 +10,10 @@ import textwrap
 
 def _run(code: str) -> subprocess.CompletedProcess:
     env = dict(os.environ, QSHIELD_LIB=os.path.join(os.path.dirname(__file__), "no-such-library.bin"))
-    return subprocess.run([sys.executable, "-c", textwrap.dedent(code)], env=env, capture_output=True, text=True,
-                          timeout=120)
+    # started in the folder that holds the package: in the root of the repository, `qshield` is the project folder
+    project = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return subprocess.run([sys.executable, "-c", textwrap.dedent(code)], env=env, cwd=project, capture_output=True,
+                          text=True, timeout=120)
 
 
 def test_every_crypto_function_raises_without_the_library():

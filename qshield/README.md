@@ -48,6 +48,8 @@ INVALID
 | `qshield p2mr 文件.json` | 按 BIP-360 草案生成 P2MR 地址 |
 | `qshield serve` | 在本机提供同样功能的 HTTP 接口，需要 `pip install "./qshield[server]"` |
 
+退出码：0 表示做完了；1 表示答案是“否”，比如签名无效、文件被改过、扫描有发现；2 表示没能做成，原因写在 `error:` 后面。
+
 ## 在 Python 里用
 
 ```python

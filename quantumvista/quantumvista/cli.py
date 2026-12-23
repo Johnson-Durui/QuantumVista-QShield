@@ -161,9 +161,9 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         return 2
     app, token = create_app(args.host, args.port)
     shown = f"[{args.host.strip('[]')}]" if ":" in args.host else args.host
-    print(f"QuantumVista API on http://{shown}:{args.port}/  (Ctrl+C stops it)")
-    print(f"token for POST requests (header x-quantumvista-token): {token}")
-    print(f"page with the token: http://{shown}:{args.port}/#token={token}")
+    print(f"QuantumVista API on http://{shown}:{args.port}/  (Ctrl+C stops it)\n"
+          f"token for POST requests (header x-quantumvista-token): {token}",
+          flush=True)  # the output may be a file or a pipe, and the server never returns
     uvicorn.run(app, host=args.host.strip("[]"), port=args.port, log_level="warning")
     return 0
 

@@ -48,6 +48,8 @@ Secret keys are stored in `~/.qshield`, encrypted with the passphrase you type. 
 | `qshield p2mr FILE.json` | build a P2MR address following the BIP-360 draft |
 | `qshield serve` | offer the same functions as an HTTP API on this computer; needs `pip install "./qshield[server]"` |
 
+Exit codes: 0 means done; 1 means the answer is no, such as an invalid signature, a changed file or findings of a scan; 2 means it could not be done, and the reason follows `error:`.
+
 ## From Python
 
 ```python

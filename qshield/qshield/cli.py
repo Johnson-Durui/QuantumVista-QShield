@@ -9,6 +9,8 @@
     address         what a Bitcoin address reveals
     p2mr            build a BIP-360 P2MR output from a script tree (JSON)
     serve           the same functions as a local HTTP API (127.0.0.1 only unless --allow-remote)
+
+Exit code: 0 done; 1 the answer is no (invalid signature, changed envelope, findings); 2 it could not be done.
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .keystore import KeyStoreError
+from .native import CryptoError, NativeCoreUnavailable
 
 
 def _out(obj) -> None:
@@ -32,11 +36,11 @@ def _passphrase(args, confirm: bool = False) -> str:
     if args.passphrase_env:
         value = os.environ.get(args.passphrase_env)
         if not value:
-            raise SystemExit(f"environment variable {args.passphrase_env} is empty")
+            raise KeyStoreError(f"environment variable {args.passphrase_env} is empty")
         return value
     first = getpass.getpass("Passphrase: ")
     if confirm and getpass.getpass("Repeat it: ") != first:
-        raise SystemExit("the two passphrases differ")
+        raise KeyStoreError("the two passphrases differ")
     return first
 
 
@@ -48,7 +52,14 @@ def _key_id(store, name: str) -> str:
     found = [r.id for r in records if r.label == name]
     if len(found) == 1:
         return found[0]
-    raise SystemExit(f"{len(found)} keys are labelled {name!r}; use the id" if found else f"no key {name!r}; `qshield keys` lists them")
+    raise KeyStoreError(f"{len(found)} keys are labelled {name!r}; use the id" if found else f"no key {name!r}; `qshield keys` lists them")
+
+
+def _json_file(name: str):
+    try:
+        return json.loads(Path(name).read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"{name} is not JSON: {exc}") from exc
 
 
 def _key_line(rec) -> str:
@@ -56,12 +67,8 @@ def _key_line(rec) -> str:
 
 
 def _library_or_exit():
-    from .native import NativeCoreUnavailable, info
-    try:
-        return info()
-    except NativeCoreUnavailable as exc:
-        print(str(exc), file=sys.stderr)
-        raise SystemExit(2)
+    from .native import info
+    return info()  # raises NativeCoreUnavailable, which main() turns into its message and exit code 2
 
 
 # ------------------------------------------------------------------ commands ---
@@ -140,8 +147,8 @@ def cmd_sign(args) -> int:
     _library_or_exit()
     from .keystore import KeyStore
     ks = KeyStore()
-    key = _key_id(ks, args.key)
-    sig = ks.sign(key, _passphrase(args), Path(args.file).read_bytes(), args.context.encode("utf-8"))
+    key, message = _key_id(ks, args.key), Path(args.file).read_bytes()  # before asking for the passphrase
+    sig = ks.sign(key, _passphrase(args), message, args.context.encode("utf-8"))
     out = Path(args.out or (args.file + ".sig"))
     out.write_bytes(sig)
     print(f"wrote {out} ({len(sig)} bytes)")
@@ -180,13 +187,17 @@ def cmd_decrypt(args) -> int:
     _library_or_exit()
     from . import crypto
     from .keystore import KeyStore
-    doc = json.loads(Path(args.file).read_text(encoding="utf-8"))
-    env = crypto.Envelope(*(base64.b64decode(doc[k]) for k in
-                            ("ephemeral_public_key", "mlkem_ciphertext", "nonce", "tag", "ciphertext")))
+    try:
+        doc = _json_file(args.file)
+        env = crypto.Envelope(*(base64.b64decode(doc[k]) for k in
+                                ("ephemeral_public_key", "mlkem_ciphertext", "nonce", "tag", "ciphertext")))
+        aad = base64.b64decode(doc.get("aad", ""))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"{args.file} is not a QSENV1 file") from exc
     ks = KeyStore()
     key = _key_id(ks, args.key)
     try:
-        pt = ks.decrypt(key, _passphrase(args), env, base64.b64decode(doc.get("aad", "")))
+        pt = ks.decrypt(key, _passphrase(args), env, aad)
     except crypto.AuthenticationFailed:
         print("refused: the envelope was changed, or it was made for another key", file=sys.stderr)
         return 1
@@ -198,11 +209,7 @@ def cmd_decrypt(args) -> int:
 
 def cmd_scan(args) -> int:
     from .scanner import scan_path
-    try:
-        rep = scan_path(args.path)
-    except FileNotFoundError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
+    rep = scan_path(args.path)
     data = rep.to_json()
     if args.json:
         Path(args.json).write_text(json.dumps(data, indent=1), encoding="utf-8")
@@ -230,8 +237,7 @@ def cmd_address(args) -> int:
 def cmd_p2mr(args) -> int:
     _library_or_exit()
     from .bitcoin import p2mr
-    tree = json.loads(Path(args.tree).read_text(encoding="utf-8"))
-    out = p2mr.output(tree, hrp=args.hrp)
+    out = p2mr.output(_json_file(args.tree), hrp=args.hrp)
     _out({"merkle_root": out.merkle_root.hex(), "script_pubkey": out.script_pubkey.hex(), "address": out.address,
           "leaves": [{"id": lf.id, "leaf_version": lf.leaf_version, "leaf_hash": lf.leaf_hash.hex(),
                       "control_block": out.control_block(lf).hex()} for lf in out.leaves]})
@@ -242,7 +248,7 @@ def cmd_serve(args) -> int:
     _library_or_exit()
     loopback = {"127.0.0.1", "localhost", "::1"}
     if args.host not in loopback and not args.allow_remote:
-        print(f"refusing to listen on {args.host}: other computers could reach your keys. "
+        print(f"error: refusing to listen on {args.host}: other computers could reach your keys. "
               "Use --allow-remote if you really mean it.", file=sys.stderr)
         return 2
     try:
@@ -252,10 +258,14 @@ def cmd_serve(args) -> int:
         return 2
     from .server.app import create_app
     app, token = create_app(host=args.host, port=args.port)
+    if args.host not in loopback:
+        print("Warning: this is plain HTTP. Anyone who can listen on the network can read the token and your passphrases.",
+              file=sys.stderr)
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
-    print(f"QShield {__version__}: listening on http://{shown}:{args.port}")
-    print(f"Send this header with every request, it changes at each start:  X-QShield-Token: {token}")
-    print(f"Without it only http://{shown}:{args.port}/api/health answers. Stop with Ctrl+C.")
+    print(f"QShield {__version__}: listening on http://{shown}:{args.port}\n"
+          f"Send this header with every request, it changes at each start:  X-QShield-Token: {token}\n"
+          f"Without it only http://{shown}:{args.port}/api/health answers. Stop with Ctrl+C.",
+          flush=True)  # the output may be a file or a pipe, and the server never returns
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 
@@ -343,7 +353,15 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
-    return int(args.fn(args) or 0)
+    try:
+        return int(args.fn(args) or 0)
+    except OSError as exc:  # a missing file, a folder instead of a file, no permission
+        print(f"error: {exc.filename}: {exc.strerror}" if exc.filename and exc.strerror else f"error: {exc}", file=sys.stderr)
+    except (ValueError, CryptoError, NativeCoreUnavailable) as exc:  # KeyStoreError and P2MRError are ValueErrors
+        print(f"error: {exc}", file=sys.stderr)
+    except KeyboardInterrupt:
+        return 130
+    return 2
 
 
 if __name__ == "__main__":
