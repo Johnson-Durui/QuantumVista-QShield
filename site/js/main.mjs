@@ -1,16 +1,21 @@
 import { strings } from './strings.mjs';
-import { startPlates } from './duo.mjs';
+import { START, startPlates } from './duo.mjs';
+import { mountSpearChapter } from './chapter-spear.mjs';
+import { mountShield } from './lwe.mjs';
+import { mountExam } from './exam.mjs';
+import { mountSign } from './sign.mjs';
 
 export const page = {
   lang: document.documentElement.lang === 'en' ? 'en' : 'zh',
   listeners: new Set(),
   emit(what, data) { for (const f of this.listeners) f(what, data); },
 };
-export const t = (key, ...args) => { const s = strings[page.lang][key]; return typeof s === 'function' ? s(...args) : s; };
+// A word joiner keeps ML-KEM and its relatives from breaking at the hyphen.
+export const t = (key, ...args) => { const s = strings[page.lang][key]; return (typeof s === 'function' ? s(...args) : s).replace(/\b(ML|SLH)-(?=KEM|DSA)/g, '$1-\u2060'); };
 
 function speak() {
   document.documentElement.lang = page.lang === 'en' ? 'en' : 'zh-CN';
-  for (const n of document.querySelectorAll('[data-t]')) n.textContent = t(n.dataset.t);
+  for (const n of document.querySelectorAll('[data-t]')) n.innerHTML = t(n.dataset.t);
   for (const n of document.querySelectorAll('[data-t-label]')) n.setAttribute('aria-label', t(n.dataset.tLabel));
   document.title = `${t('name')} · QuantumVista · QShield`;
 }
@@ -28,7 +33,7 @@ document.getElementById('theme').addEventListener('click', () => {
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => page.emit('theme'));
 
-/** Start a chapter's code when it comes near the screen. */
+/** Start a chapter's engine when the chapter comes near the screen. */
 function soon(id, start) {
   const node = document.getElementById(id);
   const io = new IntersectionObserver((entries) => {
@@ -39,12 +44,13 @@ function soon(id, start) {
   io.observe(node);
 }
 
+// Every chapter is laid out at its final size now, so that nothing moves while someone reads.
+// The engines answer later and only fill in what is already in place.
 speak();
-const plates = await startPlates({ page, t });
-const { startSpearChapter } = await import('./chapter-spear.mjs');
-startSpearChapter({ page, t, ...plates });
-plates.announce();
-soon('shield', async () => (await import('./lwe.mjs')).startShield({ page, t, plateNoise: plates.noise }));
-soon('exam', async () => (await import('./exam.mjs')).startExam({ page, t }));
-soon('sign', async () => (await import('./sign.mjs')).startSign({ page, t }));
-soon('programs', async () => (await import('./programs.mjs')).startPrograms({ page, t }));
+let plates = null;
+const spearChapter = mountSpearChapter({ page, t });
+soon('shield', mountShield({ page, t, plateNoise: () => plates?.noise() ?? START.noise }));
+soon('exam', mountExam({ page, t }));
+soon('sign', mountSign({ page, t }));
+plates = await startPlates({ page, t });
+spearChapter(plates);

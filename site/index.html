@@ -90,14 +90,14 @@
   </div>
   <p class="facts" id="facts"></p>
   <h3 class="sub" data-t="far_h">离真钥匙有多远</h3>
-  <p class="text" data-t="far_p">这条曲线有 31 个点，比特币的曲线 secp256k1 有约 1.16 × 10⁷⁷ 个。下面的估算都是为还没造出来的机器做的，数字取自各论文的摘要。</p>
+  <p class="text" data-t="far_p">这条曲线有 31 个点，比特币的曲线 secp256k1 有约 1.16 × 10<sup>77</sup> 个。下面的估算都是为还没造出来的机器做的，数字取自各论文的摘要。</p>
   <div class="scroll"><table class="papers" id="papers"></table></div>
 </section>
 
 <section class="chapter wrap" id="shield">
   <h2 data-t="shield_h">盾 · 推歪一点</h2>
-  <p class="text" data-t="sh1">ML-KEM 的公钥是一组方程：几百个秘密的小数，每个乘一个公开的系数再相加，结果除以 3,329 取余数。然后每个结果再被推歪一点，加上 −2 到 2 之间的一个数。</p>
-  <p class="text" data-t="sh2">没有这一点误差，中学学过的消元法一眨眼就能解出秘密。有了误差，消元法只会算出一堆错数。</p>
+  <p class="text" data-t="sh1">ML-KEM-768 的公钥是一组方程：768 个很小的秘密数字，每个乘一个公开的系数再相加，结果除以 3,329 取余数。然后每个结果再被推歪一点，加上 −2 到 2 之间的一个数。</p>
+  <p class="text" data-t="sh2">没有这一点误差，中学学过的消元法在你的浏览器里几秒钟就能解出秘密。有了误差，消元法只会算出一堆错数。</p>
   <div class="solve">
     <div class="card" data-noise="0"><h3 data-t="clean">不推歪</h3><canvas></canvas><p class="out"></p></div>
     <div class="card" data-noise="2"><h3 data-t="noisy">推歪 ±2</h3><canvas></canvas><p class="out"></p></div>
@@ -109,7 +109,7 @@
     <thead><tr><th data-t="th_unknowns">未知数</th><th data-t="th_tries">要试</th><th data-t="th_time">你的浏览器用时</th><th class="bar"></th></tr></thead>
     <tbody></tbody>
   </table></div>
-  <p class="row"><span id="rate" class="note"></span><button type="button" class="pill" id="more"></button></p>
+  <p class="row start"><span id="rate" class="note"></span><button type="button" class="pill" id="more"></button></p>
   <p class="text" data-t="sh4">一个一个试是最笨的办法。已知最好的攻击是把方程组变成格，再找格里最短的向量；它快得多，但仍然随未知数的个数指数增长。</p>
   <p class="text" id="best"></p>
 </section>
@@ -118,11 +118,11 @@
   <h2 data-t="exam_h">当场验算</h2>
   <p class="text" data-t="ex1">每个点是一道官方考题：美国国家标准与技术研究院（NIST）的 ACVP 测试向量、C2SP 的 Wycheproof 测试集、比特币 BIP-340 的测试向量。按一下，你的浏览器就用本仓库的 C++ 代码（编译成 WebAssembly）把它们全算一遍。</p>
   <p class="text" data-t="ex2">实心点：算出了官方答案。空心圈：认出了故意给的坏输入，拒绝了。最后一个点是故意改坏的：官方答案被改了一个字节，看看不通过是什么样子。</p>
+  <p class="row start"><button type="button" class="pill solid" id="run" data-t="run">开始验算</button><span id="tally" class="tally"></span></p>
   <div class="exam">
     <div class="field" id="field"><canvas tabindex="0"></canvas></div>
     <aside class="case" id="case" aria-live="polite"><p data-t="pick_case">点任何一个点，看这道题考什么。</p></aside>
   </div>
-  <p class="row"><button type="button" class="pill solid" id="run" data-t="run">开始验算</button><span id="tally" class="tally"></span></p>
 </section>
 
 <section class="chapter wrap" id="sign">
@@ -140,7 +140,22 @@
 <section class="chapter wrap" id="programs">
   <h2 data-t="programs_h">两个程序</h2>
   <p class="text" data-t="pr1">这一页的代码来自仓库里的两个程序，都能在自己的电脑上跑。</p>
-  <div class="programs" id="program-cards"></div>
+  <div class="programs">
+    <article class="program">
+      <h3>QuantumVista</h3>
+      <p data-t="qv_what">量子线路模拟器，矛就是它的 Shor 引擎。每个引擎都和独立的工具对过数。</p>
+      <pre class="cmd"><code>pip install "./quantumvista[server]"
+quantumvista serve</code></pre>
+      <p class="more"><a href="https://github.com/Johnson-Durui/QuantumVista-QShield/tree/main/quantumvista">quantumvista/</a></p>
+    </article>
+    <article class="program">
+      <h3>QShield</h3>
+      <p data-t="qs_what">手写的 ML-KEM、ML-DSA、SLH-DSA，不依赖任何密码库。上面的验算用的就是它。</p>
+      <pre class="cmd"><code>pip install ./qshield
+qshield conformance</code></pre>
+      <p class="more"><a href="https://github.com/Johnson-Durui/QuantumVista-QShield/tree/main/qshield">qshield/</a></p>
+    </article>
+  </div>
 </section>
 
 <footer class="end wrap">

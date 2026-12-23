@@ -100,7 +100,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 .lead span { display: block; }
+sup { font-size: .72em; line-height: 0; }
 .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 16px; min-height: 40px; margin-top: 14px; }
+.row.start { justify-content: flex-start; }
 .row .runs:only-child { margin-left: auto; }
 .pill { border: 1px solid var(--hair); background: none; border-radius: 3px; padding: 5px 14px; white-space: nowrap; }
 .pill:hover { border-color: var(--ink); }
@@ -120,6 +122,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .count { margin: 18px 0 0; display: flex; align-items: baseline; gap: 14px; line-height: 1.45; }
 .count b { font: 800 44px/1 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .idle .knob { display: none; }
+.developing dd, .developing .count > * { visibility: hidden; }
+.developing .says > div::after { background: none; }
 
 :lang(en) .says > div { grid-template-columns: 4.6em minmax(0, 1fr) 20px; }
 :lang(en) .big { font-size: 76px; letter-spacing: -.035em; }
@@ -174,7 +178,7 @@ td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-a
 /* ---- shield */
 .solve { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 40px; margin: 34px 0 10px; }
 .solve .card h3 { margin: 0 0 10px; font-size: 18px; }
-.solve canvas { display: block; width: 100%; }
+.solve canvas { display: block; width: 100%; aspect-ratio: 3 / 1; }
 .solve .out { margin: 8px 0 0; color: var(--ink-2); font-variant-numeric: tabular-nums; min-height: 1.7em; }
 .solve .out b { color: var(--ink); }
 .solve .card[data-noise="2"] .out b { color: var(--red); }
@@ -210,7 +214,7 @@ td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-a
 .solid:hover { opacity: .9; }
 .solid:disabled { opacity: .5; cursor: progress; }
 .tally { font-variant-numeric: tabular-nums; color: var(--ink-2); }
-#exam .row { justify-content: flex-start; gap: 24px; margin-top: 22px; }
+#exam .row { gap: 24px; margin-top: 26px; }
 
 /* ---- signatures */
 .sentence input { width: min(100%, 40em); font: inherit; font-size: 20px; padding: 10px 14px; border: 1px solid var(--hair); border-radius: 3px; background: var(--film); color: var(--ink); margin: 18px 0 34px; }
@@ -221,7 +225,7 @@ td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-a
 .sigs figcaption span { min-width: 13em; }
 .sigs figcaption b { color: var(--ink); font-size: 17px; }
 .sigs canvas { display: block; cursor: pointer; }
-.verdict { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 10px 0 0; font-size: 15px; width: min-content; min-width: 13em; }
+.verdict { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px 12px; margin: 10px 0 0; font-size: 15px; width: min-content; min-width: 13em; min-height: calc(3.4em + 4px); }
 .verdict > * { white-space: nowrap; }
 .verdict .size { font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .verdict .yes { font-weight: 600; }
@@ -270,6 +274,8 @@ td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-a
   .papers td:nth-child(2) { display: inline; font-weight: 600; }
   .papers td:nth-child(3) { color: var(--ink-3); margin-top: 4px; }
   .papers td:nth-child(5) { color: var(--ink-3); font-size: 14px; }
-  .papers .rsa th { display: block; padding-top: 22px; }
+  .papers .rsa tr:first-child { padding: 0; border: 0; }
+  .papers .rsa th { display: block; padding: 28px 0 8px; white-space: normal; }
+  .papers .rsa td:nth-child(3) { display: none; }
   .ladder td:nth-child(2) { white-space: normal; }
 }

@@ -3,7 +3,8 @@ import { connect } from './rpc.mjs';
 
 const $ = (s, root = document) => root.querySelector(s);
 const rgb = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const ORDER = ['ML-KEM', 'ML-DSA', 'SLH-DSA', 'SHA-2', 'HMAC', 'AES-GCM', 'X25519', 'secp256k1 ECDSA', 'BIP-340 Schnorr'];
+/** How many cases of each family data/cases.json holds: the field is laid out before the file arrives. scripts/test_site.mjs compares the two. */
+export const SIZES = { 'ML-KEM': 174, 'ML-DSA': 244, 'SLH-DSA': 60, 'SHA-2': 300, HMAC: 250, 'AES-GCM': 96, X25519: 400, 'secp256k1 ECDSA': 500, 'BIP-340 Schnorr': 27 };
 const WHAT = {
   zh: { 'mlkem.keygen': '由种子生成 ML-KEM 密钥对，必须和官方答案逐字节相同', 'mlkem.encaps': '用给定的随机数封装一个共享密钥', 'mlkem.decaps': '解封装，取回共享密钥', 'mlkem.ekcheck': '检查公钥是否合格',
     'mldsa.keygen': '由种子生成 ML-DSA 密钥对', 'mldsa.sign': '签名，必须和官方签名逐字节相同', 'mldsa.verify': '验证一个签名', 'slhdsa.keygen': '由三个种子生成 SLH-DSA 密钥对',
@@ -15,23 +16,20 @@ const WHAT = {
     'ecdsa.verify': 'verify an ECDSA signature on secp256k1', 'ecdsa.verify_der': 'verify a DER-encoded ECDSA signature on secp256k1', 'bip340.sign': 'BIP-340 Schnorr signature, equal to the official one', 'bip340.verify': 'verify a BIP-340 Schnorr signature' },
 };
 
-export function startExam({ page, t }) {
-  const work = connect(new URL('./worker-exam.mjs', import.meta.url));
+/** Lays out the field and returns the function that loads the cases. */
+export function mountExam({ page, t }) {
+  let worker = null;
+  const work = (...a) => (worker ??= connect(new URL('./worker-exam.mjs', import.meta.url)))(...a);
   const box = $('#field'), cv = $('canvas', box), panel = $('#case');
-  let list = null, state = null, layout = null, picked = -1, totals = null, running = false;
+  let list = [...Object.entries(SIZES).flatMap(([suite, n]) => Array.from({ length: n }, () => ({ suite, expect: 'valid' }))), { corrupted: true }];
+  let loaded = null, state = new Uint8Array(list.length), layout = null, picked = -1, totals = null, running = false;
 
-  async function load() {
-    if (list) return;
-    list = await work('list');
-    state = new Uint8Array(list.length);
-    place(); draw(); write();
-  }
+  const load = () => (loaded ??= (async () => { list = await work('list'); state = new Uint8Array(list.length); place(); draw(); write(); })());
   function place() {
-    if (!list) return;
     const W = box.clientWidth, pitch = W < 520 ? 8 : 10, cols = Math.floor(W / pitch), label = 26;
     const pos = new Float32Array(2 * list.length), heads = [];
     let y = 0;
-    const groups = [...ORDER.filter((g) => list.some((c) => c.suite === g && !c.corrupted)), 'corrupted'];
+    const groups = [...Object.keys(SIZES), 'corrupted'];
     for (const g of groups) {
       const members = list.map((c, i) => [c, i]).filter(([c]) => (g === 'corrupted' ? c.corrupted : c.suite === g && !c.corrupted));
       heads.push({ y: y + 17, text: g === 'corrupted' ? '✕' : g, n: members.length });
@@ -42,7 +40,6 @@ export function startExam({ page, t }) {
     layout = { pos, heads, pitch, W, H: y };
   }
   function draw() {
-    if (!layout) return;
     const { pos, heads, pitch, W, H } = layout, dpr = Math.min(devicePixelRatio || 1, 2);
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = `${H}px`;
     const g = cv.getContext('2d'); g.scale(dpr, dpr);
@@ -61,7 +58,6 @@ export function startExam({ page, t }) {
     }
   }
   function write() {
-    if (!list) return;
     let pass = 0, fail = 0, done = 0;
     for (const s of state) { if (s) done++; if (s === 1) pass++; if (s === 2) fail++; }
     $('#tally').textContent = t('tally', done.toLocaleString('en-US'), list.length.toLocaleString('en-US'), pass.toLocaleString('en-US'), fail, totals ? (totals.ms / 1000).toFixed(1) : null);
@@ -74,6 +70,7 @@ export function startExam({ page, t }) {
   const say = (d) => { for (const [re, to] of DETAIL[page.lang]) if (re.test(d)) return d.replace(re, to); return d; };
   const short = (h) => (!h ? '—' : h.startsWith('sha256:') ? `${h.slice(7, 23)}… (${t('sha')})` : h.length > 96 ? `${h.slice(0, 96)}… (${h.length / 2} B)` : h || '—');
   async function show(i) {
+    await load();
     picked = i; draw();
     const { c, r } = await work('detail', { i });
     const lang = page.lang, rows = [];
@@ -81,14 +78,13 @@ export function startExam({ page, t }) {
     if (c.corrupted) rows.push(`<p class="warn">${t('corrupted')}</p>`);
     add('c_source', `${c.src} · <code>${c.id.replace(/^corrupted\//, '')}</code>`);
     add('c_alg', `${c.param}${c.fn ? ` · ${c.fn}` : ''}`);
-    add('c_what', `${WHAT[lang][c.op] ?? c.op}. ${t(`c_${c.expect}`)}.${c.about ? `<br><span class="quote">“${c.about.replace(/</g, '&lt;')}”</span>` : ''}`);
+    add('c_what', `${WHAT[lang][c.op] ?? c.op}${lang === 'zh' ? '，' : '; '}${t(`c_${c.expect}`)}${lang === 'zh' ? '。' : '.'}${c.about ? `<br><span class="quote">“${c.about.replace(/</g, '&lt;')}”</span>` : ''}`);
     add('c_in', Object.entries(c.in).map(([k, v]) => `<span class="k">${k}</span> <code>${short(String(v))}</code>`).join('<br>'));
     if (c.out && Object.keys(c.out).length) add('c_want', Object.entries(c.out).map(([k, v]) => `<span class="k">${k}</span> <code>${short(String(v))}</code>`).join('<br>'));
     add('c_got', r ? `${r.status === 'pass' ? t('c_pass') : t('c_fail')}${r.detail ? ` · ${say(r.detail)}` : ''}` : t('c_wait'), r?.status === 'fail' ? 'bad' : '');
     panel.innerHTML = `<dl>${rows.join('')}</dl>`;
   }
   function hit(e) {
-    if (!layout) return -1;
     const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, { pos, pitch } = layout;
     let best = -1, bd = (pitch * 0.9) ** 2;
     for (let i = 0; i < list.length; i++) { const d = (pos[2 * i] - x) ** 2 + (pos[2 * i + 1] - y) ** 2; if (d < bd) { bd = d; best = i; } }
@@ -96,7 +92,6 @@ export function startExam({ page, t }) {
   }
   cv.addEventListener('click', (e) => { const i = hit(e); if (i >= 0) show(i); });
   cv.addEventListener('keydown', (e) => {
-    if (!list) return;
     const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 10, ArrowUp: -10, End: 1e9, Home: -1e9 }[e.key];
     if (step == null) return;
     e.preventDefault(); show(Math.max(0, Math.min(list.length - 1, (picked < 0 ? 0 : picked + step))));
@@ -116,6 +111,7 @@ export function startExam({ page, t }) {
     running = false; $('#run').disabled = false;
   });
   page.listeners.add((what) => { if (what === 'theme' || what === 'lang') { draw(); write(); if (picked >= 0) show(picked); } });
-  new ResizeObserver(() => { if (layout && box.clientWidth !== layout.W) { place(); draw(); } }).observe(box);
-  load();
+  new ResizeObserver(() => { if (box.clientWidth !== layout.W) { place(); draw(); } }).observe(box);
+  place(); draw(); write();
+  return load;
 }

@@ -5,18 +5,18 @@ import { Q } from './lwe-core.mjs';
 const $ = (s, root = document) => root.querySelector(s);
 const rgb = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const fmt = (x) => x.toLocaleString('en-US');
-const sup = (n) => String(n).replace(/[0-9]/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[c]);
 
-export function startShield({ page, t, plateNoise }) {
-  const work = connect(new URL('./worker-lwe.mjs', import.meta.url));
+/** Lays out the chapter and returns the function that sets it to work. */
+export function mountShield({ page, t, plateNoise }) {
+  let worker = null;
+  const work = (...a) => (worker ??= connect(new URL('./worker-lwe.mjs', import.meta.url)))(...a);
   const cards = [...document.querySelectorAll('#shield .card')];
   const N = 768, last = { solved: null };
 
   function drawCard(card, res) {
     const cv = $('canvas', card), cols = 48, rows = N / cols;
     const w = card.clientWidth, pitch = w / cols, dpr = Math.min(devicePixelRatio || 1, 2);
-    cv.width = Math.round(w * dpr); cv.height = Math.round(rows * pitch * dpr);
-    cv.style.height = `${rows * pitch}px`;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(rows * pitch * dpr); // as wide as the card, 3 : 1 in the stylesheet
     const g = cv.getContext('2d'); g.scale(dpr, dpr);
     const ink = `rgb(${rgb('--ink-rgb')})`, red = `rgb(${rgb('--red-rgb')})`, faint = `rgb(${rgb('--ink-rgb')} / .16)`;
     for (let i = 0; i < N; i++) {
@@ -40,8 +40,8 @@ export function startShield({ page, t, plateNoise }) {
   button.addEventListener('click', run);
 
   // ---- trying every secret
-  const body = $('#ladder tbody'), rows = [];
-  let rate = 0, top = 0;
+  const body = $('#ladder tbody'), rows = [], FIRST = 11;
+  let rate = 0, top = FIRST;
   const maxLog = Math.log10(5 ** 15);
   function row(n) {
     const tr = document.createElement('tr');
@@ -54,15 +54,16 @@ export function startShield({ page, t, plateNoise }) {
   mlkem.className = 'far';
   function writeLadder() {
     const e = N * Math.log10(5);
-    mlkem.innerHTML = `<td>${N} <small>${t('mlkem_row')}</small></td><td>5${sup(N)} ≈ 10${sup(Math.round(e))}</td><td class="t">${rate ? t('years', Math.round(e - Math.log10(rate) - Math.log10(3.15576e7))) : '…'}</td><td class="bar"><i></i><span>→</span></td>`;
-    $('#rate').textContent = rate ? t('rate', fmt(Math.round(rate / 1e6) * 1e6)) : '';
+    mlkem.innerHTML = `<td>${N} <small>${t('mlkem_row')}</small></td><td>5<sup>${N}</sup> ≈ 10<sup>${Math.round(e)}</sup></td><td class="t">${rate ? t('years', Math.round(e - Math.log10(rate) - Math.log10(3.15576e7))) : '…'}</td><td class="bar"><i></i><span>→</span></td>`;
+    $('#rate').textContent = t('rate', fmt(Math.round((rate || 3e8) / 1e6) * 1e6));
+    $('#rate').style.visibility = rate ? '' : 'hidden'; // its place is kept until there is something to say
     $('#more').textContent = t('more', top + 1);
     $('#plate-note').textContent = t('plate_note', plateNoise());
     $('#best').innerHTML = t('best');
   }
   async function measure(n) {
     const tr = rows[n] ?? row(n);
-    body.append(mlkem);
+    body.append(mlkem); // always the last row
     $('.t', tr).textContent = t('trying');
     const res = await work('brute', { n, seed: 1000 + n }, ({ done, ms }) => { $('.t', tr).textContent = `${Math.round((100 * done) / 5 ** n)}% · ${(ms / 1000).toFixed(1)} s`; });
     $('.t', tr).textContent = res.ms < 0.1 ? '< 0.1 ms' : res.ms < 1000 ? `${res.ms < 10 ? res.ms.toFixed(1) : Math.round(res.ms)} ms` : `${(res.ms / 1000).toFixed(1)} s`;
@@ -81,6 +82,10 @@ export function startShield({ page, t, plateNoise }) {
   page.listeners.add((what) => { if (what === 'noise') writeLadder(); });
   new ResizeObserver(() => cards.forEach((c, i) => drawCard(c, last.solved?.[i]))).observe(cards[0]);
 
+  for (let n = 1; n <= FIRST; n++) row(n);
+  body.append(mlkem);
   writeLadder();
-  (async () => { await run(); for (let n = 1; n <= 11; n++) await measure(n); })();
+  cards.forEach((c) => drawCard(c, null));
+  $('#more').disabled = true;
+  return async () => { await run(); for (let n = 1; n <= FIRST; n++) await measure(n); $('#more').disabled = false; };
 }

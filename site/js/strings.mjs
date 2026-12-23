@@ -1,7 +1,7 @@
 // Every word on the page, in both languages. index.html carries the Chinese text for readers
 // without JavaScript; scripts/test_site.mjs checks that every key exists in both languages.
 const n = Math.abs;
-const pct = (x) => `${(100 * x).toFixed(1)}%`;
+const pct = (x) => (x == null ? '…' : `${(100 * x).toFixed(1)}%`);
 
 export const strings = {
   zh: {
@@ -32,16 +32,16 @@ export const strings = {
     g: '起点 G', q: '公钥',
     facts: (qb, cells, ms, single, assisted) => `这台模拟器有 ${qb} 个量子比特，精确算出 ${cells} 种读数各自的概率，不抽样，用时 ${ms} 毫秒。读一次就得到私钥的概率是 ${pct(single)}；把读数附近最多 9 种组合都拿公钥验一遍，是 ${pct(assisted)}。`,
     far_h: '离真钥匙有多远',
-    far_p: '这条曲线有 31 个点，比特币的曲线 secp256k1 有约 1.16 × 10⁷⁷ 个。下面的估算都是为还没造出来的机器做的，数字取自各论文的摘要。',
-    th_year: '年份', th_who: '作者', th_target: '目标', th_cost: '估算', th_if: '前提',
+    far_p: '这条曲线有 31 个点，比特币的曲线 secp256k1 有约 1.16 × 10<sup>77</sup> 个。下面的估算都是为还没造出来的机器做的，数字取自各论文的摘要。',
+    th_year: '年份', th_who: '作者', th_target: '目标', th_cost: '估算', th_if: '前提', rsa_h: '对照：分解 RSA-2048',
 
     shield_h: '盾 · 推歪一点',
-    sh1: 'ML-KEM 的公钥是一组方程：几百个秘密的小数，每个乘一个公开的系数再相加，结果除以 3,329 取余数。然后每个结果再被推歪一点，加上 −2 到 2 之间的一个数。',
-    sh2: '没有这一点误差，中学学过的消元法一眨眼就能解出秘密。有了误差，消元法只会算出一堆错数。',
+    sh1: 'ML-KEM-768 的公钥是一组方程：768 个很小的秘密数字，每个乘一个公开的系数再相加，结果除以 3,329 取余数。然后每个结果再被推歪一点，加上 −2 到 2 之间的一个数。',
+    sh2: '没有这一点误差，中学学过的消元法在你的浏览器里几秒钟就能解出秘密。有了误差，消元法只会算出一堆错数。',
     clean: '不推歪', noisy: '推歪 ±2',
     solve: '解 768 个未知数', solving: '在解……',
     solved: (ok, all, ms) => `用时 ${ms} 毫秒，${all} 个秘密数字解对了 <b>${ok}</b> 个`,
-    plate_note: (k) => `上面右边的底片只有 1 个未知数，要推歪到 ±${k}，线才看不见（把滑块往回拉，线会回来）。ML-KEM-768 有 768 个未知数，每个只推歪 ±2。`,
+    plate_note: (k) => `上面盾那张底片只有 1 个未知数，要推歪到 ±${k}，线才看不见（把滑块往回拉，线会回来）。ML-KEM-768 有 768 个未知数，每个只推歪 ±2。`,
     sh3: '有误差时只剩下试：把每一种可能的秘密代进去，看结果是不是都只差 ±2 以内。秘密的每个数字有 5 种可能，未知数每多一个，要试的就乘 5。',
     th_unknowns: '未知数', th_tries: '要试', th_time: '你的浏览器用时',
     more: (k) => `再试 ${k} 个未知数`, trying: '在试……',
@@ -74,9 +74,8 @@ export const strings = {
 
     programs_h: '两个程序',
     pr1: '这一页的代码来自仓库里的两个程序，都能在自己的电脑上跑。',
-    qv_name: 'QuantumVista', qv_what: '量子线路模拟器，矛就是它的 Shor 引擎。每个引擎都和独立的工具对过数。',
-    qs_name: 'QShield', qs_what: '手写的 ML-KEM、ML-DSA、SLH-DSA，不依赖任何密码库。上面的验算用的就是它。',
-    shot_note: (when) => `真实输出，${when}`,
+    qv_what: '量子线路模拟器，矛就是它的 Shor 引擎。每个引擎都和独立的工具对过数。',
+    qs_what: '手写的 ML-KEM、ML-DSA、SLH-DSA，不依赖任何密码库。上面的验算用的就是它。',
 
     limits_h: '它不是什么',
     lim1: '曲线很小，这把矛刺不穿真的比特币钥匙。',
@@ -112,16 +111,16 @@ export const strings = {
     g: 'start G', q: 'public key',
     facts: (qb, cells, ms, single, assisted) => `This simulator has ${qb} qubits and computes the exact probability of each of the ${cells} possible readings, nothing sampled, in ${ms} ms. One reading gives the key with probability ${pct(single)}; checking up to 9 nearby combinations against the public key raises it to ${pct(assisted)}.`,
     far_h: 'How far from a real key',
-    far_p: 'This curve has 31 points; Bitcoin’s curve secp256k1 has about 1.16 × 10⁷⁷. The estimates below are all for machines that have not been built. The numbers are taken from each paper’s abstract.',
-    th_year: 'Year', th_who: 'Authors', th_target: 'Target', th_cost: 'Estimate', th_if: 'Assuming',
+    far_p: 'This curve has 31 points; Bitcoin’s curve secp256k1 has about 1.16 × 10<sup>77</sup>. The estimates below are all for machines that have not been built. The numbers are taken from each paper’s abstract.',
+    th_year: 'Year', th_who: 'Authors', th_target: 'Target', th_cost: 'Estimate', th_if: 'Assuming', rsa_h: 'For comparison: factoring RSA-2048',
 
     shield_h: 'Shield · a little nudge',
-    sh1: 'An ML-KEM public key is a set of equations: a few hundred small secret numbers, each multiplied by a public coefficient and added up, the sum taken modulo 3,329. Then every result is nudged a little, by a number from −2 to 2.',
-    sh2: 'Without that little error, the elimination you learnt at school solves for the secret in a blink. With it, elimination only produces wrong numbers.',
+    sh1: 'An ML-KEM-768 public key is a set of equations: 768 small secret numbers, each multiplied by a public coefficient and added up, the sum taken modulo 3,329. Then every result is nudged a little, by a number from −2 to 2.',
+    sh2: 'Without that little error, the elimination you learnt at school solves for the secret in a few seconds in your browser. With it, elimination only produces wrong numbers.',
     clean: 'No nudge', noisy: 'Nudged by ±2',
     solve: 'Solve 768 unknowns', solving: 'Solving…',
     solved: (ok, all, ms) => `${ms} ms, <b>${ok}</b> of ${all} secret numbers right`,
-    plate_note: (k) => `The plate on the right above has a single unknown and needs a nudge of ±${k} before the line disappears (pull the slider back and the line returns). ML-KEM-768 has 768 unknowns, each nudged by ±2.`,
+    plate_note: (k) => `The shield plate above has a single unknown and needs a nudge of ±${k} before the line disappears (pull the slider back and the line returns). ML-KEM-768 has 768 unknowns, each nudged by ±2.`,
     sh3: 'With the error in place, all that is left is trying: put every possible secret in and see whether all results are off by at most 2. Each secret number has 5 possible values, so every extra unknown multiplies the work by 5.',
     th_unknowns: 'Unknowns', th_tries: 'To try', th_time: 'Time in your browser',
     more: (k) => `Try ${k} unknowns`, trying: 'Trying…',
@@ -154,9 +153,8 @@ export const strings = {
 
     programs_h: 'The two programs',
     pr1: 'The code on this page comes from the two programs in the repository. Both run on your own computer.',
-    qv_name: 'QuantumVista', qv_what: 'A quantum circuit simulator; the spear is its Shor engine. Every engine is checked against an independent tool.',
-    qs_name: 'QShield', qs_what: 'ML-KEM, ML-DSA and SLH-DSA written by hand, with no cryptographic library. The exam above runs on it.',
-    shot_note: (when) => `real output, ${when}`,
+    qv_what: 'A quantum circuit simulator; the spear is its Shor engine. Every engine is checked against an independent tool.',
+    qs_what: 'ML-KEM, ML-DSA and SLH-DSA written by hand, with no cryptographic library. The exam above runs on it.',
 
     limits_h: 'What it is not',
     lim1: 'The curves are tiny; this spear cannot pierce a real Bitcoin key.',

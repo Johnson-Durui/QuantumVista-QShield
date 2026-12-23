@@ -4,8 +4,10 @@ import { connect } from './rpc.mjs';
 const $ = (s, root = document) => root.querySelector(s);
 const rgb = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-export function startSign({ page, t }) {
-  const work = connect(new URL('./worker-sign.mjs', import.meta.url));
+/** Lays out the three signatures at their real sizes and returns the function that signs. */
+export function mountSign({ page, t }) {
+  let worker = null;
+  const work = (...a) => (worker ??= connect(new URL('./worker-sign.mjs', import.meta.url)))(...a);
   const input = $('#sentence'), figs = [...document.querySelectorAll('#sigs figure')];
   const panes = figs.map((fig) => ({ fig, alg: fig.dataset.alg, cv: $('canvas', fig), sig: null, flips: new Set(), ok: null, ms: 0, job: 0 }));
   let text = '';
@@ -62,5 +64,6 @@ export function startSign({ page, t }) {
   });
   addEventListener('resize', () => { for (const p of panes) draw(p); });
   input.value = input.dataset.auto = t('sentence');
-  signAll();
+  for (const p of panes) draw(p);
+  return signAll;
 }

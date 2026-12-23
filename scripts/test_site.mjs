@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { strings } from '../site/js/strings.mjs';
+import { SIZES } from '../site/js/exam.mjs';
 import { ClosedForm, findSpots, readingToSteps, rulerReading, sumLine, toPlate, cellToReading } from '../site/js/pattern.mjs';
 import { lwe } from '../site/js/lwe-core.mjs';
 import { loadWasm } from '../site/js/wasm.mjs';
@@ -19,9 +20,18 @@ const check = (ok, what) => { if (ok) passed++; else { failed++; console.error('
 const zh = Object.keys(strings.zh), en = Object.keys(strings.en);
 check(zh.length === en.length && zh.every((k) => k in strings.en), `the two languages have the same keys (${zh.filter((k) => !(k in strings.en))} | ${en.filter((k) => !(k in strings.zh))})`);
 const html = readFileSync(join(root, 'site/index.html'), 'utf8');
-for (const [, key, text] of html.matchAll(/data-t="([a-z0-9_]+)"[^>]*>([^<]*)</g)) {
+const used = [...html.matchAll(/<(\w+)[^>]*\sdata-t="([a-z0-9_]+)"[^>]*>(.*?)<\/\1>/g)];
+check(used.length === html.split('data-t="').length - 1, 'every data-t element of index.html is read by this test');
+for (const [, , key, text] of used) {
   check(key in strings.zh, `index.html uses a key that does not exist: ${key}`);
   if (typeof strings.zh[key] === 'string' && text) check(strings.zh[key] === text, `index.html text of ${key} differs from strings.mjs`);
+}
+
+// the exam's field is laid out before the cases arrive, from the numbers in exam.mjs
+{
+  const count = {};
+  for (const c of JSON.parse(readFileSync(join(root, 'site/data/cases.json'), 'utf8')).cases) count[c.suite] = (count[c.suite] ?? 0) + 1;
+  check(JSON.stringify(Object.entries(count).sort()) === JSON.stringify(Object.entries(SIZES).sort()), `SIZES in exam.mjs equals data/cases.json (${JSON.stringify(count)})`);
 }
 
 // the ruler's arithmetic

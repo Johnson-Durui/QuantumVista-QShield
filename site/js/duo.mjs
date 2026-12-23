@@ -195,22 +195,28 @@ export async function startPlates({ page, t }) {
     write();
   });
 
-  // ---- the first look: both plates develop alike, then the errors come in on the right
+  // ---- the first look: both plates develop alike, then the errors come in on the right.
+  // The page does not wait for it: the chapters below are drawn at once.
   const quiet = still() || new URLSearchParams(location.search).has('still') || document.hidden;
-  if (quiet) await both({ fade: 0, seed: 12 });
-  else {
+  const words = { L: $('#spear-says').closest('.half'), R: $('#shield-says').closest('.half') };
+  write();
+  const opening = (async () => {
+    if (quiet) { await both({ fade: 0, seed: 12 }); document.documentElement.dataset.ready = '1'; return; }
+    for (const w of Object.values(words)) w.classList.add('developing');
     const [a, ...noisy] = await Promise.all([develop(L, 0), ...Array.from({ length: now.noise }, (_, k) => develop(R, k + 1))]);
+    L.exact = a.res; announce();
     let left = false;
     const leave = () => { left = true; for (const s of stages) s.stop(); };
     for (const s of stages) { s.root.addEventListener('pointerdown', leave, { once: true }); s.P = a.P; s.M = M; s.seed = s === L ? 12 : 13; }
     nudge.show(0); $('#nudge-by').textContent = '±0';
     document.documentElement.dataset.ready = '1';
     await Promise.all(stages.map((s) => s.expose(FULL, 2600)));
+    words.L.classList.remove('developing');
     if (!left) { L.bright = findSpots(a.P, M, r); judge(L); L.tally = tally(L); lay(L, true); write(); $('#nudge-by').textContent = '±0'; }
     for (let k = 1; k <= now.noise && !left; k++) { nudge.show(k); $('#nudge-by').textContent = `±${k}`; await R.show(noisy[k - 1].P, M, { fade: 150, n: FULL }); }
     nudge.show(now.noise);
     await both({ fade: 0 });
-  }
-  document.documentElement.dataset.ready = '1';
-  return { spear, curve: c, announce, noise: () => now.noise };
+    words.R.classList.remove('developing');
+  })();
+  return { spear, curve: c, hops, start: START.d, announce, noise: () => now.noise, opening };
 }
