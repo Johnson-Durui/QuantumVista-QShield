@@ -254,8 +254,8 @@ QV_API int32_t qv_dm_run_noisy_circuit(
         return QV_ERR_ARG;
     }
     if (num_ops > 0 && (!codes || !tgts || !ctrl1 || !ctrl2 || !p0 || !p1 || !p2)) return QV_ERR_ARG;
-    if (!prob_ok(p_depol_1q) || !prob_ok(p_depol_2q) || !finite(t1_us) || !finite(t2_us) ||
-        !finite(gate_1q_ns) || !finite(gate_2q_ns) || gate_1q_ns < 0.0 || gate_2q_ns < 0.0) {
+    if (!prob_ok(p_depol_1q) || !prob_ok(p_depol_2q) || !qv::finite(t1_us) || !qv::finite(t2_us) ||
+        !qv::finite(gate_1q_ns) || !qv::finite(gate_2q_ns) || gate_1q_ns < 0.0 || gate_2q_ns < 0.0) {
         return QV_ERR_ARG;
     }
     for (int32_t k = 0; k < num_ops; ++k) {
