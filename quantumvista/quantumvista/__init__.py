@@ -15,7 +15,7 @@ from .dag_compiler import (
 from .hardware import BACKEND_FLEET, VirtualQPU, get_backend
 from .statevector import GateOp, QuantumCircuit, StatevectorSimulator, state_fidelity
 
-__version__ = "9.0.0"
+__version__ = "10.0.0"
 
 __all__ = [
     "BACKEND_FLEET",

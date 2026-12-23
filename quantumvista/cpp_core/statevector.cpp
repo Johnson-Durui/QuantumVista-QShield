@@ -209,13 +209,13 @@ void apply_rpp_soa(double* __restrict re, double* __restrict im, size_t dim, int
 
 QV_API const char* qv_core_version() {
 #if defined(_OPENMP) && defined(__AVX2__)
-    return "quantumvista-core 9.0.0 (avx2, openmp)";
+    return "quantumvista-core 10.0.0 (avx2, openmp)";
 #elif defined(_OPENMP)
-    return "quantumvista-core 9.0.0 (openmp)";
+    return "quantumvista-core 10.0.0 (openmp)";
 #elif defined(__AVX2__)
-    return "quantumvista-core 9.0.0 (avx2)";
+    return "quantumvista-core 10.0.0 (avx2)";
 #else
-    return "quantumvista-core 9.0.0 (portable)";
+    return "quantumvista-core 10.0.0 (portable)";
 #endif
 }
 
