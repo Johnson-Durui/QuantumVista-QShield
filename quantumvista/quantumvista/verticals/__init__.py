@@ -1,6 +1,6 @@
 """Algorithms and model problems built on the engines: chemistry, QAOA, phase estimation, Shor, Grover, spin models."""
 
-from .density_mitigation import fold_circuit_globally, run_density_matrix_unitary_zne
+from .density_mitigation import compare_noise_and_zne, fold_circuit_globally, invert_gate
 from .fermion_mapper import (
     FermionTerm,
     bravyi_kitaev_transform,
@@ -31,14 +31,15 @@ __all__ = [
     "compute_h2_dissociation_pes",
     "compute_heh_plus_pes",
     "diatomic_fermion_hamiltonian",
+    "compare_noise_and_zne",
     "fold_circuit_globally",
+    "invert_gate",
     "group_qwc_paulis",
     "heisenberg_chain",
     "ising_2d",
     "jordan_wigner_transform",
     "lowest_levels",
     "pauli_hamiltonian_to_matrix",
-    "run_density_matrix_unitary_zne",
     "CURVE_PRESETS",
     "run_exact_shor_factorization",
     "run_shor_ecdlp",
