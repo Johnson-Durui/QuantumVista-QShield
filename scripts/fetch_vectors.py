@@ -2,6 +2,7 @@
 
     python scripts/fetch_vectors.py            # download into vectors-cache/ (SHA-256 checked)
     python scripts/fetch_vectors.py --pack     # also rebuild the committed packs
+    python scripts/fetch_vectors.py --check-packs   # rebuild them in memory and compare (CI)
 
 Sources (each file is pinned by commit and by SHA-256):
   * NIST ACVP-Server, gen-val/json-files     (public domain, U.S. government work;
@@ -154,13 +155,19 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--pack", action="store_true", help="rebuild the committed packs after downloading")
     ap.add_argument("--full-only", action="store_true", help="build only vectors-cache/full.jsonl.gz")
+    ap.add_argument("--check-packs", action="store_true", help="fail if the committed packs differ from the vector files")
     ap.add_argument("--update-lock", action="store_true", help="accept new files and rewrite the SHA-256 lock")
     args = ap.parse_args(argv)
     fetch(args.update_lock)
-    if args.pack or args.full_only:
-        sys.path.insert(0, str(ROOT / "scripts"))
-        from vector_packs import build_packs  # noqa: E402  (same folder)
-        build_packs(CACHE, REPOS, LICENCES, CORE_PACK, SITE_PACK, full_only=args.full_only)
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from vector_packs import build_packs, committed_packs_differ  # noqa: E402  (same folder)
+    if args.pack or args.full_only or args.check_packs or not (CACHE / "full.jsonl.gz").is_file():
+        build_packs(CACHE, REPOS, LICENCES, CORE_PACK, SITE_PACK, full_only=not args.pack)
+    if args.check_packs:
+        differ = committed_packs_differ(CACHE, CORE_PACK, SITE_PACK)
+        for name in differ:
+            print(f"{name} is not what the vector files give. Run: python scripts/fetch_vectors.py --pack", file=sys.stderr)
+        return 1 if differ else 0
     return 0
 
 
