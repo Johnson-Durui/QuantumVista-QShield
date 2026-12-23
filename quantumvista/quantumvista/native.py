@@ -123,8 +123,8 @@ _SIGNATURES: Dict[str, tuple] = {
     "qv_randomized_compiling_depth_bench": (I, [IP, I, I, D, D, D, D, U64, DP, DP, DP, DP]),
     # dmrg_and_tebd_engine.cpp
     "qv_tebd_spin_chain_dynamics": (I, [I, I, I, D, D, D, D, I, DP, DP, DP, IP]),
-    # fermion_fci_davidson.cpp
-    "qv_lanczos_pauli_fci": (I, [I, I, DP, U8P, I, U64, DP, DP, DP, IP]),
+    # lanczos_pauli.cpp
+    "qv_lanczos_pauli": (I, [I, I, DP, U8P, I, I, D, U64, DP, DP, IP, DP, IP]),
     # magic_state_distill_engine.cpp
     "qv_magic_state_15to1_monte_carlo": (I, [DP, I, I, U64, DP, DP, DP]),
     "qv_color_code_qec_monte_carlo": (I, [DP, I, I, U64, DP, DP, IP]),

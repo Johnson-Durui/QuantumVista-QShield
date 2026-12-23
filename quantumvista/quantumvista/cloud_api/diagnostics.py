@@ -38,7 +38,7 @@ SYMBOL_DOMAIN_MAP: Dict[str, str] = {
     "qv_mpo_run_noisy_circuit": "many_body",
     "qv_pauli_twirl_ptm_analyze": "mitigation",
     "qv_tebd_spin_chain_dynamics": "many_body",
-    "qv_lanczos_pauli_fci": "chemistry",
+    "qv_lanczos_pauli": "chemistry",
     "qv_magic_state_15to1_monte_carlo": "ftqc_qec",
     "qv_bosonic_gkp_cat_wigner_and_qec": "ftqc_qec",
     "qv_rydberg_udmis_evolve": "optimization",

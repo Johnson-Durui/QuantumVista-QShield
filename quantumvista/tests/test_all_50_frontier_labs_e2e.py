@@ -44,7 +44,7 @@ ALL_50_FRONTIER_MODES: list[tuple[str, dict]] = [
     ("shor_15_21", {}),
     ("tebd_32q_lightcone", {"num_qubits": 20, "num_steps": 15}),
     ("cdr_mitigation", {}),
-    ("lanczos_14q_fci", {}),
+    ("lanczos", {"n": 10}),
     ("classical_shadows", {"num_snapshots": 400}),
     ("magic_state_color_code", {"trials_per_point": 10000}),
     ("iqae_option_pricing", {}),

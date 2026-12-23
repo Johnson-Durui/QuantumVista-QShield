@@ -43,7 +43,7 @@ SOURCES = [
     "mpo_noisy_engine.cpp",
     "pauli_twirling_engine.cpp",
     "dmrg_and_tebd_engine.cpp",
-    "fermion_fci_davidson.cpp",
+    "lanczos_pauli.cpp",
     "magic_state_distill_engine.cpp",
     "bosonic_gkp_cat_engine.cpp",
     "rydberg_neutral_atom_engine.cpp",

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from .cpp_engine import (
     _CORE,
-    benchmark_lanczos_14q_and_8q_validation,
+    run_lanczos_pauli_cpp,
     benchmark_mpo_noisy_cpp,
     benchmark_pqc_ntt_cpp,
     benchmark_quantum_engines,
@@ -61,7 +61,7 @@ __all__ = [
     "benchmark_quantum_engines",
     "benchmark_pqc_ntt_cpp",
     "benchmark_mpo_noisy_cpp",
-    "benchmark_lanczos_14q_and_8q_validation",
+    "run_lanczos_pauli_cpp",
     "run_vqa_vqe_adam_cpp",
     "run_pauli_twirling_and_rc_cpp",
     "run_tebd_32q_lightcone_cpp",

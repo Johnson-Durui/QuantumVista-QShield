@@ -143,9 +143,9 @@ SOLVER_CATALOG_ENTRIES: List[Dict[str, Any]] = [
         "params_schema": [],
     },
     {
-        "mode": "lanczos_14q_fci",
+        "mode": "lanczos",
         "domain": "chemistry",
-        "subfamily": "lanczos_fci",
+        "subfamily": "lanczos",
         "title": "14Q 受挫晶格无矩阵 Lanczos 精确对角化",
         "title_zh": "14Q 受挫晶格无矩阵 Lanczos 精确对角化",
         "description": "采用无矩阵 Krylov-Lanczos 迭代求解器在 14 比特受挫自旋晶格上计算精确基态能量及本征残差。",

@@ -1120,118 +1120,63 @@ def run_tebd_32q_lightcone_cpp(
     }
 
 
-def run_lanczos_pauli_fci_cpp(
+def run_lanczos_pauli_cpp(
     num_qubits: int,
-    pauli_hamiltonian: Dict[str, float],
-    max_krylov_dim: int = 55,
+    pauli_hamiltonian: Mapping[str, float],
+    max_krylov_dim: int = 80,
+    max_matvecs: int = 4000,
+    tol: float = 1e-9,
     seed: int = 2026,
 ) -> Dict[str, Any]:
-    """C++20 OpenMP Matrix-Free Sparse Pauli-String Full-Reorthogonalized Lanczos FCI Eigensolver (up to 16Q!)."""
+    """Up to four lowest distinct eigenvalues of H = sum c_k P_k by thick-restart Lanczos (3 to 16 qubits).
+
+    Keys of `pauli_hamiltonian` are Pauli strings, character q acting on qubit q. Every eigenvalue comes
+    with its residual norm ||H u - E u|| and a `converged` flag (residual <= tol * max(1, sum |c_k|)).
+    An unconverged value is still an upper bound that lies within its residual norm of an eigenvalue.
+    """
+    if not 3 <= int(num_qubits) <= 16:
+        raise ValueError("run_lanczos_pauli_cpp needs 3 to 16 qubits")
     p_map = {"I": 0, "X": 1, "Y": 2, "Z": 3}
-    terms = [(k, float(v)) for k, v in pauli_hamiltonian.items() if abs(float(v)) > 1e-13]
-    n_terms = len(terms)
-    coeffs = np.ascontiguousarray([v for _, v in terms], dtype=np.float64)
+    n_terms = len(pauli_hamiltonian)
+    if n_terms == 0:
+        raise ValueError("the Hamiltonian has no terms")
+    coeffs = np.ascontiguousarray([float(v) for v in pauli_hamiltonian.values()], dtype=np.float64)
     p_codes = np.zeros((n_terms, num_qubits), dtype=np.uint8)
-    for t_idx, (p_str, _) in enumerate(terms):
-        for q, ch in enumerate(p_str):
-            p_codes[t_idx, q] = p_map[ch.upper()]
+    for t_idx, p_str in enumerate(pauli_hamiltonian):
+        if len(p_str) != num_qubits or any(ch not in p_map for ch in p_str.upper()):
+            raise ValueError(f"{p_str!r} is not a Pauli string on {num_qubits} qubits")
+        p_codes[t_idx] = [p_map[ch] for ch in p_str.upper()]
 
     evals = np.zeros(4, dtype=np.float64)
-    res_norm = ctypes.c_double(0.0)
-    z_gs = np.zeros(num_qubits, dtype=np.float64)
-    iters = ctypes.c_int32(0)
-
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
-    c_u8_p = ctypes.POINTER(ctypes.c_uint8)
+    residuals = np.zeros(4, dtype=np.float64)
+    converged = np.zeros(4, dtype=np.int32)
+    z_ground = np.zeros(num_qubits, dtype=np.float64)
+    info = np.zeros(2, dtype=np.int32)
+    dp = ctypes.POINTER(ctypes.c_double)
+    ip = ctypes.POINTER(ctypes.c_int32)
     t0 = time.perf_counter()
-    rc = _CORE.lib.qv_lanczos_pauli_fci(
-        int(num_qubits), int(n_terms),
-        coeffs.ctypes.data_as(c_dbl_p), p_codes.ctypes.data_as(c_u8_p),
-        int(max_krylov_dim), int(seed),
-        evals.ctypes.data_as(c_dbl_p), ctypes.byref(res_norm),
-        z_gs.ctypes.data_as(c_dbl_p), ctypes.byref(iters),
-    )
+    _check(_CORE.lib.qv_lanczos_pauli(
+        int(num_qubits), n_terms, coeffs.ctypes.data_as(dp),
+        p_codes.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+        int(max_krylov_dim), int(max_matvecs), float(tol), int(seed),
+        evals.ctypes.data_as(dp), residuals.ctypes.data_as(dp), converged.ctypes.data_as(ip),
+        z_ground.ctypes.data_as(dp), info.ctypes.data_as(ip),
+    ), "qv_lanczos_pauli")
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    if rc != 0:
-        raise RuntimeError(f"qv_lanczos_pauli_fci failed rc={rc}")
-
-    dim = 1 << num_qubits
-    dense_gb = (dim * dim * 16) / (1024.0 ** 3)
-    lanczos_mb = (dim * int(iters.value) * 16) / (1024.0 ** 2)
+    k = int(info[0])
     return {
-        "engine": "cpp20_openmp_matrix_free_lanczos_fci",
-        "num_qubits": num_qubits,
-        "hilbert_dim": dim,
+        "engine": "native_lanczos",
+        "num_qubits": int(num_qubits),
+        "hilbert_dim": 1 << int(num_qubits),
         "num_pauli_terms": n_terms,
-        "krylov_iters_used": int(iters.value),
+        "eigenvalues": evals[:k].tolist(),
+        "residual_norms": residuals[:k].tolist(),
+        "converged": [bool(v) for v in converged[:k]],
+        "ground_energy": float(evals[0]),
+        "ground_energy_converged": bool(converged[0]),
+        "ground_z": z_ground.tolist(),
+        "matvecs": int(info[1]),
         "elapsed_ms": round(elapsed_ms, 3),
-        "ground_energy_e0": round(float(evals[0]), 9),
-        "first_excited_e1": round(float(evals[1]), 9),
-        "spectral_gap_e1_minus_e0": round(float(evals[1] - evals[0]), 9),
-        "lowest_4_eigenvalues": np.round(evals, 7).tolist(),
-        "eigenpair_residual_norm": float(f"{res_norm.value:.3e}"),
-        "ground_z_profile": np.round(z_gs, 6).tolist(),
-        "dense_eigh_ram_gb": round(dense_gb, 3),
-        "matrix_free_ram_mb": round(lanczos_mb, 2),
-    }
-
-
-def benchmark_lanczos_14q_and_8q_validation() -> Dict[str, Any]:
-    """Run 14-qubit (16,384-dim, 4.0 GB dense equivalent!) 2D Frustrated Heisenberg-TFIM Lanczos FCI
-    + exact 8-qubit cross-validation against dense numpy.linalg.eigh!"""
-    def build_heisenberg_tfim(n: int) -> Dict[str, float]:
-        ham: Dict[str, float] = {}
-        for i in range(n):
-            j = (i + 1) % n
-            for p in ("X", "Y", "Z"):
-                s = ["I"] * n
-                s[i] = p
-                s[j] = p
-                ham["".join(s)] = 0.5 if p != "Z" else 0.75
-            # Frustrated next-nearest-neighbor J2 ZZ coupling!
-            k = (i + 2) % n
-            s2 = ["I"] * n
-            s2[i] = "Z"
-            s2[k] = "Z"
-            ham["".join(s2)] = 0.25
-            sx = ["I"] * n
-            sx[i] = "X"
-            ham["".join(sx)] = -0.45
-        return ham
-
-    # 1. Exact 8-qubit validation against dense np.linalg.eigh
-    h8 = build_heisenberg_tfim(8)
-    lan8 = run_lanczos_pauli_fci_cpp(8, h8, max_krylov_dim=55)
-    # Build exact 256x256 matrix to verify
-    pm = {
-        "I": np.eye(2, dtype=np.complex128),
-        "X": np.array([[0, 1], [1, 0]], dtype=np.complex128),
-        "Y": np.array([[0, -1j], [1j, 0]], dtype=np.complex128),
-        "Z": np.array([[1, 0], [0, -1]], dtype=np.complex128),
-    }
-    mat8 = np.zeros((256, 256), dtype=np.complex128)
-    for p_str, c in h8.items():
-        # LSB convention: q0 is rightmost Kronecker factor
-        op = pm[p_str[-1]]
-        for ch in reversed(p_str[:-1]):
-            op = np.kron(op, pm[ch])
-        mat8 += c * op
-    e_dense = np.linalg.eigvalsh(mat8)
-    err_e0 = abs(lan8["ground_energy_e0"] - float(e_dense[0]))
-
-    # 2. Large-scale 14-qubit (16,384-dim) Frustrated J1-J2 Heisenberg-TFIM exact ground state!
-    h14 = build_heisenberg_tfim(14)
-    lan14 = run_lanczos_pauli_fci_cpp(14, h14, max_krylov_dim=60)
-    return {
-        "engine": "C++20 OpenMP Matrix-Free Sparse Pauli Lanczos FCI (14Q 16,384-dim + 8Q Dense Validation)",
-        "lanczos_14q": lan14,
-        "exact_8q_validation": {
-            "lanczos_e0": lan8["ground_energy_e0"],
-            "dense_eigh_e0": round(float(e_dense[0]), 9),
-            "abs_error_e0": float(f"{err_e0:.3e}"),
-            "residual_norm": lan8["eigenpair_residual_norm"],
-            "verified_machine_exact": err_e0 < 1e-8,
-        },
     }
 
 

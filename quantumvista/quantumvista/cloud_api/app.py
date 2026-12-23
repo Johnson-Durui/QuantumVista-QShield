@@ -83,7 +83,6 @@ from ..simulators import (
     run_steane_7qubit_qec,
 )
 from ..simulators.cpp_engine import (
-    benchmark_lanczos_14q_and_8q_validation,
     benchmark_mpo_noisy_cpp,
     benchmark_pqc_ntt_cpp,
     run_2d_ising_4x4_phase_transition_cpp,
@@ -102,6 +101,7 @@ from ..simulators.cpp_engine import (
     run_tebd_32q_lightcone_cpp,
     run_vqa_vqe_adam_cpp,
 )
+from ..verticals.spin_models import lowest_levels
 from ..verticals import (
     analyze_barren_plateau_scaling,
     benchmark_quantum_volume,
@@ -1141,8 +1141,11 @@ def create_cloud_app(
                     num_training_circuits=max(10, min(40, int(p.get("num_training_circuits", 24)))),
                     p_depol_2q=float(p.get("p_depol_2q", 0.025)),
                 )
-            if mode == "lanczos_14q_fci":
-                return benchmark_lanczos_14q_and_8q_validation()
+            if mode == "lanczos":
+                model = str(p.get("model", "heisenberg_chain"))
+                if model == "ising_2d":
+                    return lowest_levels(model, g=float(p.get("g", 3.0)))
+                return lowest_levels(model, n=max(5, min(14, int(p.get("n", 14)))))
             if mode == "classical_shadows":
                 return run_classical_shadows_benchmark(
                     num_qubits=max(4, min(7, int(p.get("num_qubits", 6)))),
@@ -1288,7 +1291,7 @@ def create_cloud_app(
                 )
             raise ValueError(
                 f"Unsupported algorithm mode '{mode}'. Choose from "
-                "qpe | hhl | adapt_vqe | fermion_jw_bk | barren_plateau | error_mitigation | linear_xeb | h2_dissociation_pes | heh_plus_scf_pes | maxcut_qaoa | circuit_level_dem | pqc_ntt_cpp | qml_reuploading | density_matrix_zne | sabre_matrix | qldpc_gross | qsp_qsvt | cpp20_vqe_tfim | mpo_noisy_24q | clifford_t_ftqc | ftqc_factory | qite_quantum_walks | pauli_twirling_rc | shor_15_21 | tebd_32q_lightcone | cdr_mitigation | lanczos_14q_fci | classical_shadows | magic_state_color_code | iqae_option_pricing | bosonic_gkp_cat | quantum_repeater_400km | rydberg_neutral_atom | zx_calculus_opt | fermi_hubbard_12q | vqd_excited_states | floquet_dtc_12q | lattice_surgery_ftqc | quantum_gibbs_qbm | quantum_vrp_cvar | boson_sampling_ryser | quantum_pde_fluid | majorana_braiding | protein_folding_qaoa | ising_2d_4x4_qpt | qec_decoder_tournament | lih_8q_uccsd_pes | xzzx_biased_qec | soft_iq_llr_qec | counterdiabatic_anneal_12q."
+                "qpe | hhl | adapt_vqe | fermion_jw_bk | barren_plateau | error_mitigation | linear_xeb | h2_dissociation_pes | heh_plus_scf_pes | maxcut_qaoa | circuit_level_dem | pqc_ntt_cpp | qml_reuploading | density_matrix_zne | sabre_matrix | qldpc_gross | qsp_qsvt | cpp20_vqe_tfim | mpo_noisy_24q | clifford_t_ftqc | ftqc_factory | qite_quantum_walks | pauli_twirling_rc | shor_15_21 | tebd_32q_lightcone | cdr_mitigation | lanczos | classical_shadows | magic_state_color_code | iqae_option_pricing | bosonic_gkp_cat | quantum_repeater_400km | rydberg_neutral_atom | zx_calculus_opt | fermi_hubbard_12q | vqd_excited_states | floquet_dtc_12q | lattice_surgery_ftqc | quantum_gibbs_qbm | quantum_vrp_cvar | boson_sampling_ryser | quantum_pde_fluid | majorana_braiding | protein_folding_qaoa | ising_2d_4x4_qpt | qec_decoder_tournament | lih_8q_uccsd_pes | xzzx_biased_qec | soft_iq_llr_qec | counterdiabatic_anneal_12q."
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
