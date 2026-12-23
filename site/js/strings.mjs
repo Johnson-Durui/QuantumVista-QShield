@@ -48,6 +48,7 @@ export const strings = {
     rate: (r) => `你的浏览器每秒试约 ${r} 种。`,
     mlkem_row: 'ML-KEM-768', years: (e) => `约 10<sup>${e}</sup> 年`,
     sh4: '一个一个试是最笨的办法。已知最好的攻击是把方程组变成格，再找格里最短的向量；它快得多，但仍然随未知数的个数指数增长。',
+    best: 'NIST 在 <a href="https://csrc.nist.gov/pubs/fips/203/final">FIPS 203</a> 里写道：ML-KEM 目前被认为是安全的，即使对手拥有大型容错量子计算机。ML-KEM-768 属于安全等级 3；按 Kyber 提交文件的成本模型，这一等级要求约 2<sup>207</sup> 次运算，<a href="https://eprint.iacr.org/2022/1750">Carrier 等人 2025 年</a>的对偶格攻击估算比它低 11.9 个比特，约 2<sup>195</sup> 次。',
 
     exam_h: '当场验算',
     ex1: '每个点是一道官方考题：美国国家标准与技术研究院（NIST）的 ACVP 测试向量、C2SP 的 Wycheproof 测试集、比特币 BIP-340 的测试向量。按一下，你的浏览器就用本仓库的 C++ 代码（编译成 WebAssembly）把它们全算一遍。',
@@ -127,6 +128,7 @@ export const strings = {
     rate: (r) => `Your browser tries about ${r} per second.`,
     mlkem_row: 'ML-KEM-768', years: (e) => `about 10<sup>${e}</sup> years`,
     sh4: 'Trying one secret after another is the dumbest attack. The best known attacks turn the equations into a lattice and look for its shortest vector; they are far faster, but still grow exponentially with the number of unknowns.',
+    best: 'NIST writes in <a href="https://csrc.nist.gov/pubs/fips/203/final">FIPS 203</a> that ML-KEM is presently believed to be secure even against adversaries with a large-scale fault-tolerant quantum computer. ML-KEM-768 is in security category 3; in the cost model of the Kyber submission that category asks for about 2<sup>207</sup> operations, and the dual lattice attack of <a href="https://eprint.iacr.org/2022/1750">Carrier et al. (2025)</a> comes out 11.9 bits below it, about 2<sup>195</sup>.',
 
     exam_h: 'The exam, here and now',
     ex1: 'Every point is an official test case: NIST’s ACVP test vectors, the Wycheproof test suite of C2SP, and the test vectors of Bitcoin’s BIP-340. Press the button and your browser works through all of them with this repository’s C++ code, compiled to WebAssembly.',

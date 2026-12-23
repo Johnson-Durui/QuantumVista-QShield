@@ -58,6 +58,7 @@ export function startShield({ page, t, plateNoise }) {
     $('#rate').textContent = rate ? t('rate', fmt(Math.round(rate / 1e6) * 1e6)) : '';
     $('#more').textContent = t('more', top + 1);
     $('#plate-note').textContent = t('plate_note', plateNoise());
+    $('#best').innerHTML = t('best');
   }
   async function measure(n) {
     const tr = rows[n] ?? row(n);
