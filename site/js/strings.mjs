@@ -25,7 +25,7 @@ export const strings = {
 
     spear_h: '矛 · 看斜率',
     s1_h: '一条曲线', s1: '比特币的钥匙用的是曲线 y² = x³ + 7。这里把数字换小：x 和 y 只取 0 到 42，满足等式的点有 30 个，加上一个“无穷远点”一共 31 个。',
-    s2_h: '跳', s2: '从起点 G 出发，按曲线自己的加法一跳一跳地走，跳 d 次落到的点就是公钥，d 是私钥。只看落点倒推 d，普通计算机只能一个一个试。',
+    s2_h: '跳', s2: '从起点 G 出发，按曲线自己的加法一跳一跳地走，跳 d 次落到的点就是公钥，d 是私钥。只看落点倒推 d，普通计算机没有好办法：在比特币的曲线上，已知最快的算法也要约 2<sup>128</sup> 步。',
     s3_h: '底片', s3: '量子计算机只拿到公钥。它把所有跳法叠加在一起，最后做一次傅里叶变换（X 光穿过晶体也是这种数学），每跑一次读出底片上的一个点。',
     s4_h: '尺子', s4: '亮点都落在过中心的直线上。量出一个亮点向右 x 格、向上 y 格，私钥就满足 x × d = y；数到 31 从 0 重数，像钟表一样。',
     fig_curve: (d) => `y² = x³ + 7，x 和 y 取 0 到 42。红线是从起点 G 跳 ${d} 次到公钥的路。`,
@@ -104,7 +104,7 @@ export const strings = {
 
     spear_h: 'Spear · read the slope',
     s1_h: 'A curve', s1: 'Bitcoin keys live on the curve y² = x³ + 7. Here the numbers are small: x and y run from 0 to 42, 30 points satisfy the equation, and with one more “point at infinity” there are 31.',
-    s2_h: 'Hops', s2: 'Start at G and hop along the curve by its own kind of addition; where you land after d hops is the public key, and d is the secret key. Going back from the landing point to d, an ordinary computer can only try one d after another.',
+    s2_h: 'Hops', s2: 'Start at G and hop along the curve by its own kind of addition; where you land after d hops is the public key, and d is the secret key. Going back from the landing point to d is hard for an ordinary computer: on Bitcoin’s curve the fastest known method takes about 2<sup>128</sup> steps.',
     s3_h: 'The plate', s3: 'The quantum computer is given the public key only. It puts every way of hopping into one superposition and ends with a Fourier transform, the mathematics of X-rays passing through a crystal. Each run reads one point of the plate.',
     s4_h: 'The ruler', s4: 'The bright points lie on straight lines through the centre. Measure a point x steps right and y steps up, and the secret satisfies x × d = y, counting round to 0 at 31 like a clock.',
     fig_curve: (d) => `y² = x³ + 7 with x and y from 0 to 42. The red path is the ${d} hops from G to the public key.`,
