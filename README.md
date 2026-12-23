@@ -39,7 +39,62 @@ quantumvista shor
 
 需要 Python 3.10 以上和一个 C++20 编译器：Windows 装 Visual Studio 2022 生成工具，Ubuntu 装 `build-essential`，macOS 装 Xcode 命令行工具。不想装编译器，就到 [Releases](../../releases) 下载现成的 wheel。
 
-<!-- programs -->
+## 两个程序
+
+**QuantumVista** 是量子线路模拟器，矛就是它的 Shor 引擎。下面是它在终端里画的底片：每一格是一步，圆点是读数堆起来的地方，实心的几个正好在尺子上。
+
+```console
+$ quantumvista shor
+y² = x³ + 7 (mod 43) has 31 points. Start G = (2, 12), public key Q = (37, 36).
+From G and Q alone, 19 simulated qubits give 16384 readings. They pile up here:
+
+  · · · · · · · · · · · · · · · · · · · · · ● · · · · · · · · ·
+  · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · ○ · · · ·
+  · · · · · · · · · · · · · ○ · · · · · · · · · · · · · · · · ·
+  ○ · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · ● · · · · · · · · · · · ·
+  · · · · · ○ · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · ○ · · · · · · ·
+  · · · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · · · ○ · ·
+  · · · · · · · · · · · · · · · + · · · · · · · · · · · · · · ·
+  · · ○ · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · ○ · · · · · · · · · ·
+  · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · ○ · · · · ·
+  · · · · · · · · · · · · ● · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ○
+  · · · · · · · · · · · · · · · · · ○ · · · · · · · · · · · · ·
+  · · · · ○ · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · ○ · · · · · · · ·
+  · · · · · · · · · ● · · · · · · · · · · · · · · · · · · · · ·
+
+Measure  3 right of the centre, 5 up
+Divide   3 × 12 = 36 = 31 + 5
+Check    12 hops from G land on Q: the secret key is 12
+
+One reading gives the key with probability 87.0%; checking up to 9 nearby
+readings against Q raises that to 91.9%.
+```
+
+它还能模拟含噪线路、张量网络、自旋链和量子纠错码。每个引擎算什么、精确不精确、和哪个独立的工具比过、差了多少，[一张表](quantumvista/README.md)写清楚。
+
+**QShield** 是从零手写的抗量子密码库，不依赖任何别的密码库。给文件签名，改一个词，签名就作废：
+
+```console
+$ qshield keygen --label me
+abded6d0c241d16b  ML-DSA-65              me                1952 B public key, fingerprint a166107d69ba94d5c6a478bcf92d3cde
+$ qshield sign note.txt --key me
+wrote note.txt.sig (3309 bytes)
+$ qshield verify note.txt --key me --signature note.txt.sig
+valid
+$ sed -i 's/eight/nine/' note.txt
+$ qshield verify note.txt --key me --signature note.txt.sig
+INVALID
+```
+
+它也能加密文件，在源代码里找出量子计算机能破解的算法，看一个比特币地址暴露了什么。用法见 [qshield/README.md](qshield/README.md)。
 
 ## 可以自己核对的几件事
 

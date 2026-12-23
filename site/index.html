@@ -140,19 +140,59 @@
 <section class="chapter wrap" id="programs">
   <h2 data-t="programs_h">两个程序</h2>
   <p class="text" data-t="pr1">这一页的代码来自仓库里的两个程序，都能在自己的电脑上跑。</p>
+  <pre class="cmd"><code>git clone https://github.com/Johnson-Durui/QuantumVista-QShield.git
+cd QuantumVista-QShield
+pip install ./qshield ./quantumvista</code></pre>
   <div class="programs">
     <article class="program">
       <h3>QuantumVista</h3>
       <p data-t="qv_what">量子线路模拟器，矛就是它的 Shor 引擎。每个引擎都和独立的工具对过数。</p>
-      <pre class="cmd"><code>pip install "./quantumvista[server]"
-quantumvista serve</code></pre>
+      <figure class="shot"><pre tabindex="0">$ quantumvista shor
+y² = x³ + 7 (mod 43) has 31 points. Start G = (2, 12), public key Q = (37, 36).
+From G and Q alone, 19 simulated qubits give 16384 readings. They pile up here:
+
+  · · · · · · · · · · · · · · · · · · · · · ● · · · · · · · · ·
+  · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · ○ · · · ·
+  · · · · · · · · · · · · · ○ · · · · · · · · · · · · · · · · ·
+  ○ · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · ● · · · · · · · · · · · ·
+  · · · · · ○ · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · ○ · · · · · · ·
+  · · · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · · · ○ · ·
+  · · · · · · · · · · · · · · · + · · · · · · · · · · · · · · ·
+  · · ○ · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · ○ · · · · · · · · · ·
+  · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · ○ · · · · ·
+  · · · · · · · · · · · · ● · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ○
+  · · · · · · · · · · · · · · · · · ○ · · · · · · · · · · · · ·
+  · · · · ○ · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · ○ · · · · · · · ·
+  · · · · · · · · · ● · · · · · · · · · · · · · · · · · · · · ·
+
+Measure  3 right of the centre, 5 up
+Divide   3 × 12 = 36 = 31 + 5
+Check    12 hops from G land on Q: the secret key is 12
+
+One reading gives the key with probability 87.0%; checking up to 9 nearby
+readings against Q raises that to 91.9%.</pre></figure>
       <p class="more"><a href="https://github.com/Johnson-Durui/QuantumVista-QShield/tree/main/quantumvista">quantumvista/</a></p>
     </article>
     <article class="program">
       <h3>QShield</h3>
       <p data-t="qs_what">手写的 ML-KEM、ML-DSA、SLH-DSA，不依赖任何密码库。上面的验算用的就是它。</p>
-      <pre class="cmd"><code>pip install ./qshield
-qshield conformance</code></pre>
+      <figure class="shot"><pre tabindex="0">$ qshield keygen --label me
+abded6d0c241d16b  ML-DSA-65              me                1952 B public key, fingerprint a166107d69ba94d5c6a478bcf92d3cde
+$ qshield sign note.txt --key me
+wrote note.txt.sig (3309 bytes)
+$ qshield verify note.txt --key me --signature note.txt.sig
+valid
+$ sed -i 's/eight/nine/' note.txt
+$ qshield verify note.txt --key me --signature note.txt.sig
+INVALID</pre></figure>
       <p class="more"><a href="https://github.com/Johnson-Durui/QuantumVista-QShield/tree/main/qshield">qshield/</a></p>
     </article>
   </div>

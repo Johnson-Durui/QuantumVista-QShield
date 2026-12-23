@@ -10,6 +10,9 @@ venv/
 _native/
 build/
 dist/
+*.dll
+*.so
+*.dylib
 *.obj
 *.o
 *.lib

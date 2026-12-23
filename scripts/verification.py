@@ -43,11 +43,18 @@ README_HEAD = {
     "README.md": ("算法", "考题出自", "考题", "通过", "不通过", "跳过", "合计"),
     "README.en.md": ("Algorithm", "Cases from", "Cases", "Passed", "Failed", "Skipped", "All"),
 }
+README_SIMULATOR = {
+    "README.md": "模拟器不是密码，没有官方考题，所以和独立的工具比：Qiskit、Stim、PyMatching、ldpc 和 NumPy。"
+                 "{1} 项比较里有 {0} 项在允许的差异之内，表在 [docs/VERIFICATION.md](docs/VERIFICATION.md) 的末尾。",
+    "README.en.md": "There are no official test cases for a simulator, so it is compared with independent tools: Qiskit, Stim, "
+                    "PyMatching, ldpc and NumPy. {0} of {1} comparisons are within their limits; the table is at the end of "
+                    "[docs/VERIFICATION.md](docs/VERIFICATION.md).",
+}
 README_BLOCK = re.compile(r"(<!-- evidence:start[^\n]*-->\n).*?(<!-- evidence:end -->)", re.S)
 
 
-def readme_table(rep: runner.Report, name: str) -> str:
-    """The short table of a README: one row per group of algorithms."""
+def readme_table(rep: runner.Report, name: str, simulator: str) -> str:
+    """The short table of a README: one row per group of algorithms, and one sentence about the simulator."""
     h = README_HEAD[name]
     out = [f"| {h[0]} | {h[1]} | {h[2]} | {h[3]} | {h[4]} | {h[5]} |", "|---|---|---:|---:|---:|---:|"]
     rows, seen = runner.summary_rows(rep), 0
@@ -59,6 +66,9 @@ def readme_table(rep: runner.Report, name: str) -> str:
         out.append(f"| {title} | {sources} | {total['cases']:,} | {total['passed']:,} | {total['failed']:,} | {total['skipped']:,} |")
     assert seen == len(rep.results), "a family is missing from README_GROUPS"
     out.append(f"| **{h[6]}** | | **{seen:,}** | **{rep.passed:,}** | **{rep.failed:,}** | **{rep.skipped:,}** |")
+    within = re.search(r"(\d+) of (\d+) comparisons are within their limits", simulator)
+    if within:
+        out += ["", README_SIMULATOR[name].format(within[1], within[2])]
     return "\n".join(out) + "\n"
 
 
@@ -149,7 +159,7 @@ def main() -> int:
             if not README_BLOCK.search(text):
                 print(f"{name} has lost its evidence:start and evidence:end marks", file=sys.stderr)
                 return 1
-            pages[ROOT / name] = README_BLOCK.sub(lambda m, n=name: m[1] + readme_table(rep, n) + m[2], text)
+            pages[ROOT / name] = README_BLOCK.sub(lambda m, n=name: m[1] + readme_table(rep, n, simulator) + m[2], text)
     if a.json:
         a.json.write_text(json.dumps(rep.to_json(), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     for r in runner.iter_failures(rep):

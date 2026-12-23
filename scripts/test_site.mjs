@@ -27,6 +27,16 @@ for (const [, , key, text] of used) {
   if (typeof strings.zh[key] === 'string' && text) check(strings.zh[key] === text, `index.html text of ${key} differs from strings.mjs`);
 }
 
+// the terminal pictures on the page are the ones in the README, which the Python tests compare with the programs
+{
+  const plain = (t) => t.replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&').trim();
+  const shown = [...html.matchAll(/<figure class="shot"><pre[^>]*>(.*?)<\/pre>/gs)].map((m) => plain(m[1]));
+  for (const name of ['README.md', 'README.en.md']) {
+    const readme = [...readFileSync(join(root, name), 'utf8').matchAll(/```console\r?\n(.*?)```/gs)].map((m) => plain(m[1]));
+    check(shown.length === 2 && JSON.stringify(shown) === JSON.stringify(readme), `the terminal pictures of index.html and ${name} are the same`);
+  }
+}
+
 // the exam's field is laid out before the cases arrive, from the numbers in exam.mjs
 {
   const count = {};

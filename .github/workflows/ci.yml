@@ -134,4 +134,4 @@ jobs:
           python-version: "3.12"
       - run: pip install ./quantumvista
       - run: pip install -r quantumvista/tests/reference/requirements.txt
-      - run: python quantumvista/tests/reference/run_reference.py
+      - run: python quantumvista/tests/reference/run_reference.py --out reference-out

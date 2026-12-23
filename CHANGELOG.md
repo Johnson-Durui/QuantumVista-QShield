@@ -13,7 +13,7 @@ QuantumVista 10.0.0，QShield 3.0.0。仓库改叫“矛与盾”，只留下讲
 - QShield 补齐了 FIPS 203、204、205：私钥检查、上下文、预哈希、外部 μ、SLH-DSA 的全部十二个参数集、SHA-2，以及长度不是整字节的消息。
 - BIP-360 的 P2MR 地址和花费检查，按现行草案实现。
 - QuantumVista 重写了 Shor 引擎：只输入公钥，精确算出每种读数的概率，同时报告两种成功率。`quantumvista shor` 在终端里画出底片。
-- 模拟器的每个引擎都和独立的工具对过数，脚本是 `quantumvista/tests/reference/run_reference.py`。
+- 留下来的每个模拟器引擎都和独立的工具（Qiskit、Stim、PyMatching、ldpc、NumPy）对过数，17 项比较都在允许的差异之内，表在 `docs/VERIFICATION.md` 末尾。
 - C++ 代码能用 MSVC、GCC、Clang 编译，也能编译成 WebAssembly。`pip install` 时自动编译，发布页另有现成的 wheel。
 
 **改正的**
@@ -27,10 +27,15 @@ QuantumVista 10.0.0，QShield 3.0.0。仓库改叫“矛与盾”，只留下讲
 
 **拿掉的**
 
-- 编造的或核对不了的结果：合规评分、量子威胁表、TLS 对比表、比特币“资产组合”、资源估算器、氢化锂引擎、猫码和 GKP 曲线等。
-- 从来没有核对过的模块：玻色采样、Hubbard 模型、时间晶体、里德堡原子、晶格手术、QKD、脉冲模拟、HHL、QSVT、金融和物流求解器、OpenQASM 3 等。
+- 编造的或会误导人的结果：氢化锂引擎（积分是编的）、XZZX 码“7.08 倍”、ZX 化简“−71 %”、反绝热退火“783 倍”、马约拉纳“4.25e8 倍”、比特币资源估算、所谓“线路级”的纠错模型、合规评分、量子威胁表、TLS 对比表、比特币“资产组合”。
+- 从来没有和任何独立的东西核对过的引擎：玻色采样、Hubbard 模型、时间晶体、里德堡原子、晶格手术、QKD、脉冲模拟、HHL、QSVT、金融和物流求解器、OpenQASM 3 等。
 - 两个 React 控制台、Docker 文件、启动脚本，提交在仓库里的 DLL。
 - 旧代码和旧文档都还在 [v9.0.0](https://github.com/Johnson-Durui/QuantumVista-QShield/tree/v9.0.0)。
+
+**核对时的两个发现**
+
+- 多轮测量的表面码，PyMatching 把平行的边合并起来定权重，译得比我们好：码距 3 时逻辑错误率 0.0709，我们是 0.0852。
+- 几种纠正方案一样轻时，两个译码器会挑不同的那个。4,000 次里，码距 3 有 181 次、码距 5 有 94 次结果因此不同，错误率一致。
 
 **改名的**
 
@@ -55,7 +60,7 @@ QuantumVista 10.0.0 and QShield 3.0.0. The repository is now called Spear and Sh
 - QShield completes FIPS 203, 204 and 205: checks of private keys, contexts, pre-hashing, external μ, all twelve SLH-DSA parameter sets, SHA-2, and messages whose length is not a whole number of bytes.
 - P2MR addresses and spending checks after the current draft of BIP-360.
 - QuantumVista has a new Shor engine: it is given the public key only, computes the exact probability of every reading, and reports two success rates. `quantumvista shor` draws the plate in the terminal.
-- Every engine of the simulator is compared with an independent tool by `quantumvista/tests/reference/run_reference.py`.
+- Every simulator engine that stayed was compared with independent tools (Qiskit, Stim, PyMatching, ldpc, NumPy). All 17 comparisons are within their limits; the table is at the end of `docs/VERIFICATION.md`.
 - The C++ code builds with MSVC, GCC and Clang, and to WebAssembly. `pip install` compiles it; the release page also has ready-made wheels.
 
 **Corrected**
@@ -69,10 +74,15 @@ QuantumVista 10.0.0 and QShield 3.0.0. The repository is now called Spear and Sh
 
 **Removed**
 
-- Results that were invented or cannot be checked: the compliance score, the quantum threat table, the TLS comparison, the Bitcoin "portfolio", the resource estimator, the lithium hydride engine, the cat and GKP code curves and others.
-- Modules nobody had ever checked: boson sampling, the Hubbard model, time crystals, Rydberg atoms, lattice surgery, QKD, pulse simulation, HHL, QSVT, the finance and logistics solvers, OpenQASM 3 and others.
+- Results that were invented or misleading: the lithium hydride engine (its integrals were made up), "7.08x" for the XZZX code, "-71 %" for ZX simplification, "783x" for counterdiabatic annealing, "4.25e8x" for Majorana qubits, the Bitcoin resource estimate, the "circuit-level" error-correction model, the compliance score, the quantum threat table, the TLS comparison and the Bitcoin "portfolio".
+- Engines that were never checked against anything independent: boson sampling, the Hubbard model, time crystals, Rydberg atoms, lattice surgery, QKD, pulse simulation, HHL, QSVT, the finance and logistics solvers, OpenQASM 3 and others.
 - Both React consoles, the Docker files, the start scripts, and the DLLs that were committed to the repository.
 - The old code and documents are still at [v9.0.0](https://github.com/Johnson-Durui/QuantumVista-QShield/tree/v9.0.0).
+
+**Two findings from the comparison**
+
+- For the surface code with repeated measurements, PyMatching with weights that merge parallel edges decodes better than we do: a logical error rate of 0.0709 against our 0.0852 at distance 3.
+- When several corrections are equally light, two decoders pick different ones. Of 4,000 shots, 181 at distance 3 and 94 at distance 5 come out differently for that reason, while the error rates agree.
 
 **Renamed**
 

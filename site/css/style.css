@@ -238,9 +238,8 @@ td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-a
 .program p { margin: 0 0 14px; }
 .cmd { background: var(--film); box-shadow: 0 0 0 1px var(--film-edge); padding: 12px 14px; border-radius: 2px; overflow-x: auto; margin: 0 0 14px; }
 .cmd code, .shot pre { font: 13.5px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; }
-.shot { margin: 0 0 12px; }
-.shot pre { margin: 0; padding: 14px; background: #10161b; color: #e8e6dc; border-radius: 2px; overflow-x: auto; font-size: 12.5px; }
-.shot figcaption { color: var(--ink-3); font-size: 13px; margin-top: 6px; }
+.shot { margin: 0 0 12px; container-type: inline-size; }
+.shot pre { margin: 0; padding: 12px; background: #10161b; color: #e8e6dc; border-radius: 2px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: min(12.5px, 2.4cqi); line-height: 1.4; }
 .end { padding: 120px 0 80px; }
 .end h2 { font-size: 34px; }
 .end ul { margin: 0 0 30px; padding-left: 1.2em; max-width: 44em; }

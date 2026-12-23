@@ -39,7 +39,62 @@ quantumvista shor
 
 You need Python 3.10 or later and a C++20 compiler: Visual Studio 2022 Build Tools on Windows, `build-essential` on Ubuntu, the Xcode command line tools on macOS. If you would rather not install a compiler, take a ready-made wheel from [Releases](../../releases).
 
-<!-- programs -->
+## The two programs
+
+**QuantumVista** is a quantum circuit simulator, and the spear is its Shor engine. This is the plate it draws in a terminal: every cell is one step, the circles are where the readings pile up, and the filled ones lie on the ruler.
+
+```console
+$ quantumvista shor
+y² = x³ + 7 (mod 43) has 31 points. Start G = (2, 12), public key Q = (37, 36).
+From G and Q alone, 19 simulated qubits give 16384 readings. They pile up here:
+
+  · · · · · · · · · · · · · · · · · · · · · ● · · · · · · · · ·
+  · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · ○ · · · ·
+  · · · · · · · · · · · · · ○ · · · · · · · · · · · · · · · · ·
+  ○ · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · ● · · · · · · · · · · · ·
+  · · · · · ○ · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · ○ · · · · · · ·
+  · · · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · · · ○ · ·
+  · · · · · · · · · · · · · · · + · · · · · · · · · · · · · · ·
+  · · ○ · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · ○ · · · · · · · · · ·
+  · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · ○ · · · · ·
+  · · · · · · · · · · · · ● · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ○
+  · · · · · · · · · · · · · · · · · ○ · · · · · · · · · · · · ·
+  · · · · ○ · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  · · · · · · · · · · · · · · · · · · · · · · ○ · · · · · · · ·
+  · · · · · · · · · ● · · · · · · · · · · · · · · · · · · · · ·
+
+Measure  3 right of the centre, 5 up
+Divide   3 × 12 = 36 = 31 + 5
+Check    12 hops from G land on Q: the secret key is 12
+
+One reading gives the key with probability 87.0%; checking up to 9 nearby
+readings against Q raises that to 91.9%.
+```
+
+It also simulates noisy circuits, tensor networks, spin chains and quantum error-correcting codes. [One table](quantumvista/README.md#english) says for every engine what it computes, whether that is exact, which independent tool it was compared with, and how large the difference was.
+
+**QShield** is a post-quantum cryptography library written from scratch, using no other cryptographic library. Sign a file, change one word, and the signature is void:
+
+```console
+$ qshield keygen --label me
+abded6d0c241d16b  ML-DSA-65              me                1952 B public key, fingerprint a166107d69ba94d5c6a478bcf92d3cde
+$ qshield sign note.txt --key me
+wrote note.txt.sig (3309 bytes)
+$ qshield verify note.txt --key me --signature note.txt.sig
+valid
+$ sed -i 's/eight/nine/' note.txt
+$ qshield verify note.txt --key me --signature note.txt.sig
+INVALID
+```
+
+It can also encrypt files, find algorithms in source code that a quantum computer could break, and tell you what a Bitcoin address reveals. See [qshield/README.en.md](qshield/README.en.md).
 
 ## Things you can check yourself
 
