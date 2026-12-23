@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>矛与盾 · QuantumVista · QShield</title>
+<meta name="description" content="旧锁里藏着一条直线，量子计算机一眼就能看见。新锁把每个点都推歪了一点，线就找不回来了。">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<script>
+  // before the first paint: language and theme from the last visit or the link
+  (() => { const q = new URLSearchParams(location.search), s = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+    const lang = q.get('lang') || s('lang') || (navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en');
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    const theme = q.get('theme') || s('theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; })();
+</script>
+<script type="module" src="js/main.mjs"></script>
+</head>
+<body>
+<header class="top wrap">
+  <a class="brand" href="#top"><b data-t="name">矛与盾</b><span>QuantumVista · QShield</span></a>
+  <nav>
+    <a href="#exam" data-t="nav_exam">验算</a>
+    <a href="#sign" data-t="nav_sign">签名</a>
+    <a href="#programs" data-t="nav_programs">程序</a>
+    <a href="https://github.com/Johnson-Durui/QuantumVista-QShield">GitHub</a>
+    <button type="button" id="lang" data-t="lang">English</button>
+    <button type="button" id="theme" data-t-label="theme" aria-label="深色或浅色"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.25"/><path d="M10 2.75a7.25 7.25 0 0 1 0 14.5z"/></svg></button>
+  </nav>
+</header>
+
+<main id="top">
+<section class="duo wrap" id="plates">
+  <h1 class="sr" data-t="name">矛与盾</h1>
+
+  <article class="half spear">
+    <header><p class="big" aria-hidden="true" data-t="spear">矛</p><p class="lead"><span data-t="spear_lead1">旧锁里藏着一条直线，</span><span data-t="spear_lead2">量子计算机一眼就能看见。</span></p></header>
+    <div class="plate" id="spear-plate"><canvas role="img"></canvas><svg class="overlay" aria-hidden="false"></svg></div>
+    <div class="control">
+      <span class="name" data-t="secret">私钥</span>
+      <div class="dial" id="dial" tabindex="0" role="slider" data-t-label="dial_label" aria-label="私钥"><div class="strip"></div><i></i><em data-t="covered">藏着</em></div>
+    </div>
+    <div class="row">
+      <button type="button" class="pill" id="hide">藏一个，别告诉我</button>
+      <p class="runs"><span data-t="ran">跑了</span> <button type="button" data-runs="1">1</button><button type="button" data-runs="100">100</button><button type="button" data-runs="100000">100,000</button> <span data-t="times">次</span></p>
+    </div>
+    <dl class="says" id="spear-says">
+      <div><dt data-t="l_measure">量</dt><dd></dd></div>
+      <div><dt data-t="l_divide">算</dt><dd></dd></div>
+      <div><dt data-t="l_check">验</dt><dd></dd></div>
+    </dl>
+    <p class="count" id="spear-count"><b></b> <span></span></p>
+  </article>
+
+  <p class="and" aria-hidden="true" data-t="and">与</p>
+
+  <article class="half shield">
+    <header><p class="big" aria-hidden="true" data-t="shield">盾</p><p class="lead"><span data-t="shield_lead1">新锁把每个点都推歪了一点，</span><span data-t="shield_lead2">线就找不回来了。</span></p></header>
+    <div class="plate" id="shield-plate"><canvas role="img"></canvas><svg class="overlay" aria-hidden="false"></svg></div>
+    <div class="control">
+      <span class="name"><span data-t="nudge">推歪</span> <span id="nudge-by" class="by">±11</span></span>
+      <div class="nudge" id="nudge" tabindex="0" role="slider" data-t-label="nudge_label" aria-label="把每个点推歪多少"><svg aria-hidden="true"></svg></div>
+    </div>
+    <div class="row">
+      <p class="runs"><span data-t="ran">跑了</span> <button type="button" data-runs="1">1</button><button type="button" data-runs="100">100</button><button type="button" data-runs="100000">100,000</button> <span data-t="times">次</span></p>
+    </div>
+    <dl class="says" id="shield-says">
+      <div><dt data-t="l_measure">量</dt><dd></dd></div>
+      <div><dt data-t="l_divide">算</dt><dd></dd></div>
+      <div><dt data-t="l_check">验</dt><dd></dd></div>
+    </dl>
+    <p class="count" id="shield-count"><b></b> <span></span><small></small></p>
+  </article>
+</section>
+
+<section class="chapter wrap" id="spear">
+  <h2 data-t="spear_h">矛 · 看斜率</h2>
+  <div class="how">
+    <figure class="curve">
+      <svg id="curve" viewBox="-60 -40 960 930" role="img"></svg>
+      <figcaption id="curve-cap"></figcaption>
+    </figure>
+    <ol class="steps">
+      <li><h3 data-t="s1_h">一条曲线</h3><p data-t="s1">比特币的钥匙用的是曲线 y² = x³ + 7。这里把数字换小：x 和 y 只取 0 到 42，满足等式的点有 30 个，加上一个“无穷远点”一共 31 个。</p></li>
+      <li><h3 data-t="s2_h">跳</h3><p data-t="s2">从起点 G 出发，按曲线自己的加法一跳一跳地走，跳 d 次落到的点就是公钥，d 是私钥。只看落点倒推 d，普通计算机只能一个一个试。</p></li>
+      <li><h3 data-t="s3_h">底片</h3><p data-t="s3">量子计算机只拿到公钥。它把所有跳法叠加在一起，最后做一次傅里叶变换（X 光穿过晶体也是这种数学），每跑一次读出底片上的一个点。</p></li>
+      <li><h3 data-t="s4_h">尺子</h3><p data-t="s4">亮点都落在过中心的直线上。量出一个亮点向右 x 格、向上 y 格，私钥就满足 x × d = y；数到 31 从 0 重数，像钟表一样。</p></li>
+    </ol>
+  </div>
+  <p class="facts" id="facts"></p>
+  <h3 class="sub" data-t="far_h">离真钥匙有多远</h3>
+  <p class="text" data-t="far_p">这条曲线有 31 个点，比特币的曲线 secp256k1 有约 1.16 × 10⁷⁷ 个。下面的估算都是为还没造出来的机器做的，数字取自各论文的摘要。</p>
+  <div class="scroll"><table class="papers" id="papers"></table></div>
+</section>
+
+<section class="chapter wrap" id="shield">
+  <h2 data-t="shield_h">盾 · 推歪一点</h2>
+  <p class="text" data-t="sh1">ML-KEM 的公钥是一组方程：几百个秘密的小数，每个乘一个公开的系数再相加，结果除以 3,329 取余数。然后每个结果再被推歪一点，加上 −2 到 2 之间的一个数。</p>
+  <p class="text" data-t="sh2">没有这一点误差，中学学过的消元法一眨眼就能解出秘密。有了误差，消元法只会算出一堆错数。</p>
+  <div class="solve">
+    <div class="card" data-noise="0"><h3 data-t="clean">不推歪</h3><canvas></canvas><p class="out"></p></div>
+    <div class="card" data-noise="2"><h3 data-t="noisy">推歪 ±2</h3><canvas></canvas><p class="out"></p></div>
+    <button type="button" class="pill" id="solve" data-t="solve">解 768 个未知数</button>
+  </div>
+  <p class="note" id="plate-note"></p>
+  <p class="text" data-t="sh3">有误差时只剩下试：把每一种可能的秘密代进去，看结果是不是都只差 ±2 以内。秘密的每个数字有 5 种可能，未知数每多一个，要试的就乘 5。</p>
+  <div class="scroll"><table class="ladder" id="ladder">
+    <thead><tr><th data-t="th_unknowns">未知数</th><th data-t="th_tries">要试</th><th data-t="th_time">你的浏览器用时</th><th class="bar"></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <p class="row"><span id="rate" class="note"></span><button type="button" class="pill" id="more"></button></p>
+  <p class="text" data-t="sh4">一个一个试是最笨的办法。已知最好的攻击是把方程组变成格，再找格里最短的向量；它快得多，但仍然随未知数的个数指数增长。</p>
+  <p class="text" id="best"></p>
+</section>
+
+<section class="chapter wrap" id="exam">
+  <h2 data-t="exam_h">当场验算</h2>
+  <p class="text" data-t="ex1">每个点是一道官方考题：美国国家标准与技术研究院（NIST）的 ACVP 测试向量、C2SP 的 Wycheproof 测试集、比特币 BIP-340 的测试向量。按一下，你的浏览器就用本仓库的 C++ 代码（编译成 WebAssembly）把它们全算一遍。</p>
+  <p class="text" data-t="ex2">实心点：算出了官方答案。空心圈：认出了故意给的坏输入，拒绝了。最后一个点是故意改坏的：官方答案被改了一个字节，看看不通过是什么样子。</p>
+  <div class="exam">
+    <div class="field" id="field"><canvas tabindex="0"></canvas></div>
+    <aside class="case" id="case" aria-live="polite"><p data-t="pick_case">点任何一个点，看这道题考什么。</p></aside>
+  </div>
+  <p class="row"><button type="button" class="pill solid" id="run" data-t="run">开始验算</button><span id="tally" class="tally"></span></p>
+</section>
+
+<section class="chapter wrap" id="sign">
+  <h2 data-t="sign_h">改一个比特</h2>
+  <p class="text" data-t="sg1">写一句话，下面三种签名当场为它签名。每个点是签名里的一个字节，三种签名用同样大小的点。</p>
+  <p class="text" data-t="sg2">点任何一个点，就把那个字节翻转一位，再验证一次：错一位，签名就作废。再点一下，改回来。</p>
+  <label class="sentence"><span class="sr" data-t="sentence_label">要签名的话</span><input id="sentence" maxlength="200" autocomplete="off" spellcheck="false"></label>
+  <div class="sigs" id="sigs">
+    <figure data-alg="schnorr"><figcaption><b>Schnorr · BIP-340</b><span data-t="sig_schnorr">比特币现在用的签名。矛能从公钥算出它的私钥。</span></figcaption><canvas></canvas><p class="verdict"></p></figure>
+    <figure data-alg="mldsa"><figcaption><b>ML-DSA-65</b><span data-t="sig_mldsa">格上的签名，和 ML-KEM 一样靠推歪的方程。</span></figcaption><canvas></canvas><p class="verdict"></p></figure>
+    <figure data-alg="slh"><figcaption><b>SLH-DSA-SHA2-128s</b><span data-t="sig_slh">只靠哈希函数。最大，也签得最慢。</span></figcaption><canvas></canvas><p class="verdict"></p></figure>
+  </div>
+</section>
+
+<section class="chapter wrap" id="programs">
+  <h2 data-t="programs_h">两个程序</h2>
+  <p class="text" data-t="pr1">这一页的代码来自仓库里的两个程序，都能在自己的电脑上跑。</p>
+  <div class="programs" id="program-cards"></div>
+</section>
+
+<footer class="end wrap">
+  <h2 data-t="limits_h">它不是什么</h2>
+  <ul>
+    <li data-t="lim1">曲线很小，这把矛刺不穿真的比特币钥匙。</li>
+    <li data-t="lim2">代码没有经过安全审计，也没有防范侧信道攻击；不要用它保护真实的东西。</li>
+    <li data-t="lim3">施诺尔签名加 ML-DSA 的双重签名是本项目自己的实验，不是比特币的提案。BIP-360 只定义了 P2MR 输出，不含任何后量子签名。</li>
+  </ul>
+  <p class="links"><a href="https://github.com/Johnson-Durui/QuantumVista-QShield" data-t="source">源代码</a><a href="https://github.com/Johnson-Durui/QuantumVista-QShield/blob/main/docs/VERIFICATION.md" data-t="verification">验证记录</a><a href="https://github.com/Johnson-Durui/QuantumVista-QShield/blob/main/LICENSE" data-t="licence">MIT 许可证</a></p>
+</footer>
+</main>
+</body>
+</html>

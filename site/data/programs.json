@@ -1,0 +1,4 @@
+[
+  { "key": "qv", "cmd": ["cd quantumvista", "python cpp_core/build_native.py", "pip install -e \".[server]\"", "python -m quantumvista serve"], "href": "https://github.com/Johnson-Durui/QuantumVista-QShield/tree/main/quantumvista", "link": "quantumvista/" },
+  { "key": "qs", "cmd": ["pip install ./qshield", "qshield conformance"], "href": "https://github.com/Johnson-Durui/QuantumVista-QShield/tree/main/qshield", "link": "qshield/" }
+]

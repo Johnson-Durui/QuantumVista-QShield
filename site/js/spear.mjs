@@ -49,6 +49,16 @@ export class Spear {
     });
   }
 
+  /** The first n errors that a noise setting adds inside the simulation. */
+  errors(noiseK, seed, n) {
+    return this.#h((h) => {
+      const o = h.alloc(4 * n);
+      const rc = this.ex.qv_shor_errors(noiseK, seed >>> 0, n, o);
+      if (rc < 0) throw new Error(`errors failed (${rc})`);
+      return Array.from(new Int32Array(this.ex.memory.buffer, o, n));
+    });
+  }
+
   /** Probability that one measurement yields the key: one rounding, or up to nine candidates checked against Q. */
   success(c, Q, m, r, prob) {
     return this.#h((h) => {

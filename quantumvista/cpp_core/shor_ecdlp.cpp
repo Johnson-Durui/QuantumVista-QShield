@@ -181,6 +181,15 @@ uint64_t splitmix64(uint64_t& s) {
     return z ^ (z >> 31);
 }
 
+uint64_t noise_state(uint32_t seed) { return 0x5EEDULL ^ (static_cast<uint64_t>(seed) << 1); }
+
+// The error of one input pair, uniform in [-noise_k, noise_k]. The random number does not
+// depend on noise_k: a larger setting moves the same point further in the same direction.
+int32_t draw_error(uint64_t& state, int32_t noise_k) {
+    const uint64_t u = splitmix64(state) >> 32;
+    return static_cast<int32_t>((u * static_cast<uint64_t>(2 * noise_k + 1)) >> 32) - noise_k;
+}
+
 int64_t gcd64(int64_t a, int64_t b) {
     a = a < 0 ? -a : a;
     b = b < 0 ? -b : b;
@@ -269,14 +278,14 @@ QV_API int32_t qv_shor_distribution(int32_t p, int32_t a, int32_t b, int32_t gx,
     if (noise_k > 0) {
         for (int32_t e = -noise_k; e <= noise_k; ++e) eg.push_back(g.idx(c.mul(e, G)));
     }
-    uint64_t state = 0x5EEDULL ^ (static_cast<uint64_t>(noise_seed) << 1);
+    uint64_t state = noise_state(noise_seed);
     std::vector<int32_t> f(static_cast<size_t>(M) * M);
     for (int32_t x1 = 0; x1 < M; ++x1) {
         for (int32_t x2 = 0; x2 < M; ++x2) {
             int32_t v = table[static_cast<size_t>(xg[static_cast<size_t>(x2)]) * n_pts + xq[static_cast<size_t>(x1)]];
             if (noise_k > 0) {
-                const int32_t e = static_cast<int32_t>(splitmix64(state) % static_cast<uint64_t>(2 * noise_k + 1));
-                v = table[static_cast<size_t>(v) * n_pts + eg[static_cast<size_t>(e)]];
+                const int32_t e = draw_error(state, noise_k);
+                v = table[static_cast<size_t>(v) * n_pts + eg[static_cast<size_t>(e + noise_k)]];
             }
             f[static_cast<size_t>(x1) * M + x2] = v;
         }
@@ -336,6 +345,14 @@ QV_API int32_t qv_shor_distribution(int32_t p, int32_t a, int32_t b, int32_t gx,
     out_info[1] = r;                  // order of G
     out_info[2] = 2 * m_bits + point_qubits;
     out_info[3] = M;
+    return QV_OK;
+}
+
+// The first n errors that qv_shor_distribution adds for this setting, in the order (x1, x2) = (0, 0), (0, 1), ...
+QV_API int32_t qv_shor_errors(int32_t noise_k, uint32_t noise_seed, int32_t n, int32_t* out) {
+    if (!out || n < 0 || noise_k < 0 || noise_k > 64) return QV_ERR_ARG;
+    uint64_t state = noise_state(noise_seed);
+    for (int32_t i = 0; i < n; ++i) out[i] = draw_error(state, noise_k);
     return QV_OK;
 }
 
