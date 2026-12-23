@@ -188,7 +188,9 @@ def _acvp_cases(cache: Path) -> Iterator[dict]:
                 base = dict(id=cid, src=src, suite=suite, param=alg)
                 if tt == "AFT":
                     if t["len"] % 8:
-                        yield dict(**base, fn="hash", op="skip", skip="message length is not a whole number of bytes (the interface takes bytes)")
+                        yield dict(**base, fn="hash, partial last byte", op="hash",
+                                   **{"in": {"alg": alg, "msg": t["msg"][: 2 * ((t["len"] + 7) // 8)], "bits": t["len"]}},
+                                   out={"md": t["md"]}, expect="valid", about=f"hash a {t['len']}-bit message")
                         continue
                     yield dict(**base, fn="hash", op="hash", **{"in": {"alg": alg, "msg": t["msg"][: t["len"] // 4]}},
                                out={"md": t["md"]}, expect="valid", about=f"hash a {t['len'] // 8}-byte message")
@@ -212,7 +214,10 @@ def _acvp_cases(cache: Path) -> Iterator[dict]:
                 base = dict(id=cid, src=src, suite="SHA-3", param=alg)
                 if tt in ("AFT", "VOT"):
                     if t["len"] % 8 or t["outLen"] % 8:
-                        yield dict(**base, fn=tt, op="skip", skip="input or output length is not a whole number of bytes")
+                        yield dict(**base, fn=f"{'XOF' if tt == 'AFT' else 'variable output'}, partial last byte", op="hash",
+                                   **{"in": {"alg": alg, "msg": t["msg"][: 2 * ((t["len"] + 7) // 8)], "bits": t["len"],
+                                             "outbits": t["outLen"]}},
+                                   out={"md": t["md"]}, expect="valid", about=f"{t['len']} bits in, {t['outLen']} bits out")
                         continue
                     yield dict(**base, fn="XOF" if tt == "AFT" else "variable output", op="hash",
                                **{"in": {"alg": alg, "msg": t["msg"][: t["len"] // 4], "outlen": t["outLen"] // 8}},
@@ -489,6 +494,8 @@ def select_page(cases: list[dict], max_small_case: int = 900) -> list[dict]:
         op = c["op"]
         if op not in PAGE_QUOTA or taken[op] >= PAGE_QUOTA[op]:
             continue
+        if "bits" in c["in"]:  # messages with a partial last byte are checked in CI only
+            continue
         size = case_size(c)
         large_ok = op in ("mlkem.encaps", "mlkem.decaps", "mlkem.ekcheck", "mldsa.verify", "slhdsa.verify")
         if size > (16_000 if large_ok else max_small_case):
@@ -529,3 +536,14 @@ def build_packs(cache: Path, repos: dict, licences: dict, core_pack: Path, site_
     site_pack.parent.mkdir(parents=True, exist_ok=True)
     site_pack.write_text(json.dumps({"_meta": {**meta, "pack": "page"}, "cases": page}, separators=(",", ":")), encoding="utf-8")
     print(f"page pack: {len(page)} cases -> {site_pack} ({site_pack.stat().st_size:,} bytes)")
+
+
+def committed_packs_differ(cache: Path, core_pack: Path, site_pack: Path) -> list[str]:
+    """Names of the committed packs whose cases are not the ones the vector files give.
+    Compares the cases, not the compressed bytes, which depend on the zlib version."""
+    cases = json.loads(json.dumps(all_cases(cache)))
+    with gzip.open(core_pack, "rt", encoding="utf-8") as f:
+        next(f)  # the header
+        core = [json.loads(line) for line in f]
+    page = json.loads(site_pack.read_text(encoding="utf-8"))["cases"]
+    return [p.name for p, have, want in ((core_pack, core, select_core(cases)), (site_pack, page, select_page(cases))) if have != want]

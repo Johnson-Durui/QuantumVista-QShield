@@ -98,6 +98,11 @@ QS_API int32_t qs_shake256(const uint8_t* in, size_t in_len, uint8_t* out, size_
 // Any QS_HASH_* function. For fixed-length hashes out_len must equal the
 // digest length; for SHAKE it may be any length.
 QS_API int32_t qs_hash(int32_t alg, const uint8_t* in, size_t in_len, uint8_t* out, size_t out_len);
+// The same hashes for a message whose length is given in bits. When the last byte is
+// partial, its bits are the high bits for SHA-2 (FIPS 180-4) and the low bits for SHA-3
+// and SHAKE (FIPS 202, appendix B), as in NIST's test vectors. Only SHAKE may be asked
+// for a partial last output byte; its bits are the low bits and the rest are zero.
+QS_API int32_t qs_hash_bits(int32_t alg, const uint8_t* in, uint64_t in_bits, uint8_t* out, uint64_t out_bits);
 QS_API int32_t qs_hmac_sha3_256(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out32[32]);
 QS_API int32_t qs_hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out32[32]);
 QS_API int32_t qs_hkdf_sha3_256(
@@ -289,6 +294,7 @@ struct KeccakSponge {
 
     void init(size_t rate_bytes, uint8_t domain_sep);
     void absorb(const uint8_t* data, size_t len);
+    void absorb_bits(uint8_t last, unsigned bits);  // the last 1 to 7 bits of a message
     void finalize();
     void squeeze(uint8_t* out, size_t len);
 };
@@ -318,6 +324,7 @@ struct Sha256 {
     void init224();    // SHA-224
     void update(const uint8_t* data, size_t len);
     void finish(uint8_t* out, size_t out_len);  // out_len <= 32
+    void finish_bits(uint8_t last, unsigned bits, uint8_t* out, size_t out_len);  // 0 to 7 more bits
 };
 struct Sha512 {
     uint64_t h[8];
@@ -330,6 +337,7 @@ struct Sha512 {
     void init512_256(); // SHA-512/256
     void update(const uint8_t* data, size_t len);
     void finish(uint8_t* out, size_t out_len);  // out_len <= 64
+    void finish_bits(uint8_t last, unsigned bits, uint8_t* out, size_t out_len);  // 0 to 7 more bits
 };
 void sha256(const uint8_t* in, size_t len, uint8_t out32[32]);
 void sha512(const uint8_t* in, size_t len, uint8_t out64[64]);

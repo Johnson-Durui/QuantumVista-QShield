@@ -151,9 +151,11 @@ void Sha256::update(const uint8_t* data, size_t len) {
     }
 }
 
-void Sha256::finish(uint8_t* out, size_t out_len) {
-    const uint64_t bits = total * 8ULL;
-    buf[blen++] = 0x80;
+void Sha256::finish(uint8_t* out, size_t out_len) { finish_bits(0, 0, out, out_len); }
+
+void Sha256::finish_bits(uint8_t last, unsigned extra, uint8_t* out, size_t out_len) {
+    const uint64_t bits = total * 8ULL + extra;
+    buf[blen++] = static_cast<uint8_t>((last & (0xFF00U >> extra)) | (0x80U >> extra));
     if (blen > 56) {
         std::memset(buf + blen, 0, 64 - blen);
         compress256(h, buf);
@@ -227,9 +229,11 @@ void Sha512::update(const uint8_t* data, size_t len) {
     }
 }
 
-void Sha512::finish(uint8_t* out, size_t out_len) {
-    const uint64_t bits = total * 8ULL;  // messages shorter than 2^61 bytes
-    buf[blen++] = 0x80;
+void Sha512::finish(uint8_t* out, size_t out_len) { finish_bits(0, 0, out, out_len); }
+
+void Sha512::finish_bits(uint8_t last, unsigned extra, uint8_t* out, size_t out_len) {
+    const uint64_t bits = total * 8ULL + extra;  // messages shorter than 2^61 bytes
+    buf[blen++] = static_cast<uint8_t>((last & (0xFF00U >> extra)) | (0x80U >> extra));
     if (blen > 112) {
         std::memset(buf + blen, 0, 128 - blen);
         compress512(h, buf);
@@ -443,6 +447,47 @@ int32_t build_message_prefix(int32_t mode, int32_t ph, const uint8_t* ctx, size_
 
 QS_API int32_t qs_hash(int32_t alg, const uint8_t* in, size_t in_len, uint8_t* out, size_t out_len) {
     return qshield_internal::hash_any(alg, in, in_len, out, out_len) ? QS_OK : QS_ERR_INVALID_ARG;
+}
+
+QS_API int32_t qs_hash_bits(int32_t alg, const uint8_t* in, uint64_t in_bits, uint8_t* out, uint64_t out_bits) {
+    using namespace qshield_internal;
+    if ((!in && in_bits) || (!out && out_bits)) return QS_ERR_INVALID_ARG;
+    const size_t whole = static_cast<size_t>(in_bits / 8U), out_len = static_cast<size_t>((out_bits + 7U) / 8U);
+    const unsigned extra = static_cast<unsigned>(in_bits % 8U);
+    const uint8_t last = extra ? in[whole] : uint8_t{0};
+    const auto sha2_small = [&](void (Sha256::*init)(), size_t n) -> int32_t {
+        if (out_bits != n * 8U) return QS_ERR_INVALID_ARG;
+        Sha256 c; (c.*init)(); c.update(in, whole); c.finish_bits(last, extra, out, n);
+        return QS_OK;
+    };
+    const auto sha2_large = [&](void (Sha512::*init)(), size_t n) -> int32_t {
+        if (out_bits != n * 8U) return QS_ERR_INVALID_ARG;
+        Sha512 c; (c.*init)(); c.update(in, whole); c.finish_bits(last, extra, out, n);
+        return QS_OK;
+    };
+    const auto sponge = [&](size_t rate, uint8_t domain, size_t n) -> int32_t {  // n = 0: extendable output
+        if (n != 0 && out_bits != n * 8U) return QS_ERR_INVALID_ARG;
+        KeccakSponge sp; sp.init(rate, domain); sp.absorb(in, whole);
+        if (extra) sp.absorb_bits(last, extra);
+        sp.squeeze(out, out_len);
+        if (out_bits % 8U) out[out_len - 1U] &= static_cast<uint8_t>((1U << (out_bits % 8U)) - 1U);
+        return QS_OK;
+    };
+    switch (alg) {
+        case QS_HASH_SHA2_224: return sha2_small(&Sha256::init224, 28);
+        case QS_HASH_SHA2_256: return sha2_small(&Sha256::init, 32);
+        case QS_HASH_SHA2_384: return sha2_large(&Sha512::init384, 48);
+        case QS_HASH_SHA2_512: return sha2_large(&Sha512::init, 64);
+        case QS_HASH_SHA2_512_224: return sha2_large(&Sha512::init512_224, 28);
+        case QS_HASH_SHA2_512_256: return sha2_large(&Sha512::init512_256, 32);
+        case QS_HASH_SHA3_224: return sponge(144U, 0x06U, 28);
+        case QS_HASH_SHA3_256: return sponge(136U, 0x06U, 32);
+        case QS_HASH_SHA3_384: return sponge(104U, 0x06U, 48);
+        case QS_HASH_SHA3_512: return sponge(72U, 0x06U, 64);
+        case QS_HASH_SHAKE_128: return sponge(168U, 0x1FU, 0);
+        case QS_HASH_SHAKE_256: return sponge(136U, 0x1FU, 0);
+        default: return QS_ERR_INVALID_ARG;
+    }
 }
 
 QS_API int32_t qs_hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out32[32]) {

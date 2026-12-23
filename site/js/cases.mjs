@@ -23,7 +23,15 @@ function sigOpts(c) {
 const variant = (c) => parseInt(c.param.split('-').pop(), 10);
 
 const OPS = {
-  hash(q, c) { return matches(q, c.out.md, q.hash(c.in.alg, H(c.in.msg), c.in.outlen)); },
+  hash(q, c) {
+    const { alg, bits, outbits } = c.in, msg = H(c.in.msg);
+    if (bits == null) return matches(q, c.out.md, q.hash(alg, msg, c.in.outlen));
+    const odd = bits % 8, oddOut = (outbits ?? 0) % 8; // ACVP keeps odd bits at the top of the byte, FIPS 202 at the bottom
+    if (odd && !alg.startsWith('SHA2')) msg[msg.length - 1] >>= 8 - odd;
+    const md = q.hashBits(alg, msg, bits, outbits);
+    if (oddOut) md[md.length - 1] <<= 8 - oddOut;
+    return matches(q, c.out.md, md);
+  },
   'hash.mct'(q, c) {
     const alg = c.in.alg; let seed = H(c.in.msg);
     if (alg.startsWith('SHA3')) {

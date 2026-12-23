@@ -649,6 +649,22 @@ void KeccakSponge::absorb(const uint8_t* data, size_t len) {
     }
 }
 
+// The last bits of a message that does not end on a byte boundary. They share a byte with
+// the domain suffix and the first bit of the padding. If that first padding bit fills the
+// byte or lies beyond it, the byte is absorbed as it is: at the end of a block the closing
+// bit of the padding needs a block of its own (one ACVP case, SHA3-256 with 5 odd bits,
+// tests exactly this).
+void KeccakSponge::absorb_bits(uint8_t last, unsigned bits) {
+    const unsigned joined = (last & ((1U << bits) - 1U)) | (static_cast<unsigned>(domain) << bits);
+    if (joined >= 0x80U) {
+        const uint8_t full = static_cast<uint8_t>(joined & 0xFFU);
+        absorb(&full, 1U);
+        domain = static_cast<uint8_t>(joined >> 8U);
+    } else {
+        domain = static_cast<uint8_t>(joined);
+    }
+}
+
 void KeccakSponge::finalize() {
     if (finalized) return;
     const size_t lane_idx = pos / 8U;

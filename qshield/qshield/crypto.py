@@ -76,6 +76,24 @@ def hash(alg: str, data: bytes, out_len: Optional[int] = None) -> bytes:  # noqa
     return out.raw[:n]
 
 
+def hash_bits(alg: str, data: bytes, n_bits: int, out_bits: Optional[int] = None) -> bytes:
+    """Hash the first n_bits bits of data. FIPS 180-4 and FIPS 202 define their functions on bit
+    strings: the bits of a partial last byte are its high bits for SHA-2, its low bits for SHA-3
+    and SHAKE. SHAKE may also stop in the middle of an output byte."""
+    if alg not in HASHES:
+        raise ValueError(f"unknown hash {alg!r}; choose from {', '.join(HASHES)}")
+    code, data = HASHES[alg], _bytes("data", data)
+    if not 0 <= n_bits <= 8 * len(data):
+        raise ValueError(f"{n_bits} bits asked for, data has {8 * len(data)}")
+    want = 8 * _DIGEST[code] if code in _DIGEST else out_bits
+    if want is None or want < 0 or out_bits not in (None, want):
+        raise ValueError(f"{alg} needs an output length" if code not in _DIGEST else f"{alg} has a fixed output of {want} bits")
+    n = (want + 7) // 8
+    out = ctypes.create_string_buffer(max(1, n))
+    check(load().qs_hash_bits(code, data, n_bits, out, want), "hash_bits")
+    return out.raw[:n]
+
+
 def sha3_256(data: bytes) -> bytes:
     return hash("SHA3-256", data)
 

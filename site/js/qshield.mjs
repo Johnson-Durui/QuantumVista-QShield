@@ -44,6 +44,15 @@ export class QShield {
       return h.read(out, n);
     });
   }
+  /** The first `bits` bits of msg; the bits of a partial last byte are the high ones for SHA-2, the low ones for SHA-3. */
+  hashBits(alg, msg, bits, outbits) {
+    const code = HASH[alg], want = DIGEST[code] ? 8 * DIGEST[code] : outbits, n = Math.ceil(want / 8);
+    return this.#call((h) => {
+      const out = h.alloc(n);
+      this.#check(this.ex.qs_hash_bits(code, h.bytes(msg), BigInt(bits), out, BigInt(want)), 'hashBits');
+      return h.read(out, n);
+    });
+  }
   hmac(alg, key, msg) {
     const fn = alg === 'HMAC-SHA3-256' ? 'qs_hmac_sha3_256' : 'qs_hmac_sha256';
     return this.#call((h) => {

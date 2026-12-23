@@ -93,7 +93,7 @@ _SIGNATURES: dict[str, list] = {
     "qs_random_bytes": [P, Z],
     "qs_sha3_256": [P, Z, P], "qs_sha3_512": [P, Z, P],
     "qs_shake128": [P, Z, P, Z], "qs_shake256": [P, Z, P, Z],
-    "qs_hash": [I, P, Z, P, Z],
+    "qs_hash": [I, P, Z, P, Z], "qs_hash_bits": [I, P, ctypes.c_uint64, P, ctypes.c_uint64],
     "qs_hmac_sha3_256": [P, Z, P, Z, P], "qs_hmac_sha256": [P, Z, P, Z, P],
     "qs_hkdf_sha3_256": [P, Z, P, Z, P, Z, P, Z],
     "qs_aes256_gcm_encrypt": [P, P, Z, P, Z, P, Z, P, P],

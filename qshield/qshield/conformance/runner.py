@@ -74,7 +74,16 @@ def _hash(c: dict) -> bool:
     i = c["in"]
     alg = _HASH_ALIAS[i["alg"]]
     msg = hx(i["msg"])
-    out = crypto.hash(alg, msg, i.get("outlen"))
+    if "bits" in i:
+        odd = i["bits"] % 8
+        if odd and not alg.startswith("SHA2"):  # ACVP keeps the odd bits at the top of the byte, FIPS 202 at the bottom
+            msg = msg[:-1] + bytes([msg[-1] >> (8 - odd)])
+        out = crypto.hash_bits(alg, msg, i["bits"], i.get("outbits"))
+        odd = i.get("outbits", 0) % 8
+        if odd:
+            out = out[:-1] + bytes([out[-1] << (8 - odd)])
+    else:
+        out = crypto.hash(alg, msg, i.get("outlen"))
     return matches(c["out"]["md"], out)
 
 
