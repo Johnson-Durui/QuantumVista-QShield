@@ -103,6 +103,14 @@ for (const d of [1, 5, 12, 30]) {
   for (const n of [1, 3, 6]) { const r = lwe.brute(n, 40 + n); check(r.right && r.found === 1 && r.tries === 5 ** n, `trying all ${5 ** n} secrets for ${n} unknowns finds exactly the secret`); }
 }
 
+// index.html asks for every script that main.mjs imports, directly or not, at once
+{
+  const needed = new Set(), visit = (file) => { for (const [, f] of readFileSync(join(root, 'site/js', file), 'utf8').matchAll(/^import .*? from '\.\/([\w-]+\.mjs)'/gm)) if (!needed.has(f)) { needed.add(f); visit(f); } };
+  visit('main.mjs');
+  const listed = [...html.matchAll(/<link rel="modulepreload" href="js\/([\w-]+\.mjs)">/g)].map((m) => m[1]);
+  check(needed.size > 5 && listed.length === needed.size && listed.every((f) => needed.has(f)), `index.html preloads exactly the scripts of the page: ${[...needed].sort().join(' ')}`);
+}
+
 // size budget: everything the page loads, compressed as a web server sends it
 let total = 0;
 const walk = (dir) => { for (const f of readdirSync(dir)) { const p = join(dir, f); if (statSync(p).isDirectory()) walk(p); else total += gzipSync(readFileSync(p)).length; } };

@@ -20,10 +20,25 @@
   // before the first paint: language and theme from the last visit or the link
   (() => { const q = new URLSearchParams(location.search), s = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
     const lang = q.get('lang') || s('lang') || (navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en');
-    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
-    const theme = q.get('theme') || s('theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; })();
+    const root = document.documentElement; root.lang = lang === 'en' ? 'en' : 'zh-CN';
+    // this file holds the Chinese text: hide it until js/main.mjs has put the English one in, for 2.5 s at most
+    if (lang === 'en') { root.classList.add('translating'); setTimeout(() => root.classList.remove('translating'), 2500); }
+    const theme = q.get('theme') || s('theme'); if (theme === 'light' || theme === 'dark') root.dataset.theme = theme; })();
 </script>
 <script type="module" src="js/main.mjs"></script>
+<!-- all scripts at once instead of one level of imports after the other -->
+<link rel="modulepreload" href="js/strings.mjs">
+<link rel="modulepreload" href="js/duo.mjs">
+<link rel="modulepreload" href="js/chapter-spear.mjs">
+<link rel="modulepreload" href="js/lwe.mjs">
+<link rel="modulepreload" href="js/exam.mjs">
+<link rel="modulepreload" href="js/sign.mjs">
+<link rel="modulepreload" href="js/rpc.mjs">
+<link rel="modulepreload" href="js/pattern.mjs">
+<link rel="modulepreload" href="js/plate.mjs">
+<link rel="modulepreload" href="js/instrument.mjs">
+<link rel="modulepreload" href="js/estimates.mjs">
+<link rel="modulepreload" href="js/lwe-core.mjs">
 </head>
 <body>
 <header class="top wrap">
@@ -58,7 +73,7 @@
       <div><dt data-t="l_divide">算</dt><dd></dd></div>
       <div><dt data-t="l_check">验</dt><dd></dd></div>
     </dl>
-    <p class="count" id="spear-count"><b></b> <span></span></p>
+    <p class="count" id="spear-count"><b>&nbsp;</b> <span>&nbsp;</span></p>
   </article>
 
   <p class="and" aria-hidden="true" data-t="and">与</p>
@@ -78,7 +93,7 @@
       <div><dt data-t="l_divide">算</dt><dd></dd></div>
       <div><dt data-t="l_check">验</dt><dd></dd></div>
     </dl>
-    <p class="count" id="shield-count"><b></b> <span></span><small></small></p>
+    <p class="count" id="shield-count"><b>&nbsp;</b> <span>&nbsp;</span><small>&nbsp;</small></p>
   </article>
 </section>
 

@@ -35,7 +35,7 @@ qshield conformance
 quantumvista shor
 ```
 
-`qshield conformance` runs the official test cases that come with the repository. `quantumvista shor` draws the plate in your terminal and reads the secret key off it.
+`qshield conformance` runs the official test cases that come with the repository, which takes a minute or two. `quantumvista shor` draws the plate in your terminal and reads the secret key off it.
 
 You need Python 3.10 or later and a C++20 compiler: Visual Studio 2022 Build Tools on Windows, `build-essential` on Ubuntu, the Xcode command line tools on macOS. The Python of Ubuntu and Homebrew refuses a plain `pip install`; run `python3 -m venv .venv && . .venv/bin/activate` first.
 
@@ -110,7 +110,7 @@ It can also encrypt files, find algorithms in source code that a quantum compute
 
 ## Things you can check yourself
 
-- **The cryptography passes the official tests.** Of the 19,862 cases published by NIST, by Wycheproof and in the Bitcoin proposals, 0 fail. Every skipped case is listed with its reason in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+- **The cryptography passes the official tests.** Of the 19,862 cases published by NIST, by Wycheproof and in the Bitcoin proposals, 18,885 pass, 0 fail and 977 are skipped. The reasons for skipping are in [docs/VERIFICATION.md](docs/VERIFICATION.md#why-cases-are-skipped).
 - **There is no fallback.** A missing C++ library or an input of the wrong length is an error; nothing silently switches to another library or makes up an answer. A test hides the library and tries again: [test_no_library.py](qshield/tests/test_no_library.py).
 - **The spear is given the public key only.** The secret key is not among the simulator's inputs. All 16,384 probabilities it computes agree with a separately written NumPy program.
 - **The Bitcoin part says what the proposals say.** P2MR addresses follow the current draft of BIP-360 and pass all of its official vectors. That draft contains no quantum-resistant signature.

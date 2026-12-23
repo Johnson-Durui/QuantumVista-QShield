@@ -20,6 +20,7 @@
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.7 var(--sans); overflow-x: clip; }
+.translating body > * { visibility: hidden; }
 .wrap { width: min(100% - 64px, 1232px); margin-inline: auto; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 a { color: inherit; text-underline-offset: .22em; text-decoration-thickness: 1px; }

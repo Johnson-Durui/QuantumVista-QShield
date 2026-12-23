@@ -51,3 +51,14 @@ def test_the_terminal_session_is_real(path, tmp_path, monkeypatch, capsys):
     commands = [line for line in session[1].splitlines() if line.startswith(("$ ", "# "))]
     real = replay(commands, tmp_path, monkeypatch, capsys)
     assert HEX.sub("#", session[1]) == HEX.sub("#", real)  # ids and fingerprints differ every time
+
+
+@pytest.mark.parametrize("name,total", [("README.md", "合计"), ("README.en.md", "All")])
+def test_the_headline_numbers_are_those_of_the_table(name, total):
+    """The table is written by scripts/verification.py; the sentence that quotes it is written by hand."""
+    text = (ROOT.parent / name).read_text(encoding="utf-8")
+    row = re.search(rf"^\| \*\*{total}\*\* \|(.*)$", text, re.M).group(1)
+    numbers = re.findall(r"[\d,]+", row)
+    assert len(numbers) == 4
+    sentence = next(line for line in text.splitlines() if line.startswith("- ") and "Wycheproof" in line)
+    assert re.findall(r"\d[\d,]*\d|\d", sentence.split("](")[0]) == numbers

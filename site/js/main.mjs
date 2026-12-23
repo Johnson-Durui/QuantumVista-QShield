@@ -18,6 +18,7 @@ function speak() {
   for (const n of document.querySelectorAll('[data-t]')) n.innerHTML = t(n.dataset.t);
   for (const n of document.querySelectorAll('[data-t-label]')) n.setAttribute('aria-label', t(n.dataset.tLabel));
   document.title = `${t('name')} · QuantumVista · QShield`;
+  document.documentElement.classList.remove('translating');
 }
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
 document.getElementById('lang').addEventListener('click', () => {

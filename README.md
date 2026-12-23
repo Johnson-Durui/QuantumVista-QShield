@@ -35,7 +35,7 @@ qshield conformance
 quantumvista shor
 ```
 
-`qshield conformance` 跑随仓库附带的官方考题，`quantumvista shor` 在终端里画出底片并读出私钥。
+`qshield conformance` 跑随仓库附带的官方考题，要一两分钟；`quantumvista shor` 在终端里画出底片并读出私钥。
 
 需要 Python 3.10 以上和一个 C++20 编译器：Windows 装 Visual Studio 2022 生成工具，Ubuntu 装 `build-essential`，macOS 装 Xcode 命令行工具。Ubuntu 和 Homebrew 的 Python 不让直接 `pip install`，先运行 `python3 -m venv .venv && . .venv/bin/activate`。
 
@@ -110,7 +110,7 @@ INVALID
 
 ## 可以自己核对的几件事
 
-- **密码算法用官方考题验过。** NIST、Wycheproof 和比特币提案公布的 19,862 道题，不通过的是 0 道。跳过的每一道都写明了原因，见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+- **密码算法用官方考题验过。** NIST、Wycheproof 和比特币提案公布的 19,862 道题，通过 18,885 道，不通过 0 道，跳过 977 道。为什么跳过，写在 [docs/VERIFICATION.md](docs/VERIFICATION.md#why-cases-are-skipped)。
 - **没有后备方案。** 找不到 C++ 库、输入长度不对，一律报错，不会悄悄换成别的库或编一个答案。测试会把库藏起来再试一遍：[test_no_library.py](qshield/tests/test_no_library.py)。
 - **矛只拿到公钥。** 模拟器的输入里没有私钥。它算出的全部 16,384 个概率，和另一份独立写的 NumPy 程序一致。
 - **比特币的部分只说提案里写了的。** BIP-360 的 P2MR 地址按现行草案实现，官方向量全部通过。这份草案不含任何抗量子签名。
