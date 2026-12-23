@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]  # an older Ubuntu, so the Linux wheel loads on older systems too
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
@@ -25,7 +25,17 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip wheel ./qshield ./quantumvista --no-deps -w dist
+      - name: Linux wheels that load on every system with glibc 2.28 or newer
+        if: runner.os == 'Linux'
+        run: |
+          pip install ziglang==0.17.1
+          export CXX="python -m ziglang c++ -target x86_64-linux-gnu.2.28 -s"
+          python qshield/cpp_core/build_native.py --strict
+          python quantumvista/cpp_core/build_native.py --strict
+          pip wheel ./qshield ./quantumvista --no-deps -w dist --config-settings=--build-option=--plat-name=manylinux_2_28_x86_64
+      - name: Windows and macOS wheels
+        if: runner.os != 'Linux'
+        run: pip wheel ./qshield ./quantumvista --no-deps -w dist
       - name: install the wheels where there is no source, and check them
         run: |
           pip install dist/*.whl
