@@ -2,7 +2,7 @@
 
 **中文** · [English](#english) · [回到矛与盾](../README.md)
 
-用 C++20 写的量子线路模拟器，Python 调用。每个引擎都和一个独立的工具对照过：NumPy、Qiskit、Stim、PyMatching 或 ldpc。下表的数字来自 `tests/reference/run_reference.py`，可以自己重跑。这里没有量子硬件；编译器用的三台“设备”是虚构的，名字后面都标着 simulated。
+用 C++20 写的量子线路模拟器，Python 调用。每个引擎都和独立的工具或公式对过数：NumPy、Qiskit、Stim、PyMatching、ldpc，Grover 搜索用的是解析式。下表的数字来自 `tests/reference/run_reference.py`，可以自己重跑。这里没有量子硬件；编译器用的三台“设备”是虚构的，名字后面都标着 simulated。
 
 | 引擎 | 计算什么 | 精确还是近似 | 对照 | 最大差异 |
 |---|---|---|---|---|
@@ -37,7 +37,7 @@ quantumvista serve                     # 本地 JSON 接口，只监听 127.0.0.
 <a id="english"></a>
 ## English
 
-A quantum circuit simulator written in C++20 and driven from Python. Every engine is compared with an independent tool: NumPy, Qiskit, Stim, PyMatching or ldpc. The numbers below come from `tests/reference/run_reference.py`; run it yourself to reproduce them. There is no quantum hardware here; the three devices the compiler targets are made up and carry "simulated" in their names.
+A quantum circuit simulator written in C++20 and driven from Python. Every engine is checked against an independent tool or a known formula: NumPy, Qiskit, Stim, PyMatching, ldpc, and for Grover search the closed form. The numbers below come from `tests/reference/run_reference.py`; run it yourself to reproduce them. There is no quantum hardware here; the three devices the compiler targets are made up and carry "simulated" in their names.
 
 | Engine | What it computes | Exact or approximate | Compared with | Largest difference |
 |---|---|---|---|---|

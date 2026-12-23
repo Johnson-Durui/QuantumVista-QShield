@@ -4,7 +4,7 @@
 
 ## 10.0.0（2026-12-23）
 
-QuantumVista 10.0.0，QShield 3.0.0。仓库改叫“矛与盾”，只留下讲得清、核对得了的部分，围着一件事重写：旧密码里藏着一条直线，新密码怎样让它消失。
+QuantumVista 10.0.0，QShield 3.0.0。仓库改叫“矛与盾”，只留下讲得清、核对得了的部分，围着一件事重写：旧密码里藏着一条直线，ML-KEM 怎样让这样的线消失。
 
 **新的**
 
@@ -13,7 +13,7 @@ QuantumVista 10.0.0，QShield 3.0.0。仓库改叫“矛与盾”，只留下讲
 - QShield 补齐了 FIPS 203、204、205：私钥检查、上下文、预哈希、外部 μ、SLH-DSA 的全部十二个参数集、SHA-2，以及长度不是整字节的消息。
 - BIP-360 的 P2MR 地址和花费检查，按现行草案实现。
 - QuantumVista 重写了 Shor 引擎：只输入公钥，精确算出每种读数的概率，同时报告两种成功率。`quantumvista shor` 在终端里画出底片。
-- 留下来的每个模拟器引擎都和独立的工具（Qiskit、Stim、PyMatching、ldpc、NumPy）对过数，17 项比较都在允许的差异之内，表在 `docs/VERIFICATION.md` 末尾。
+- 留下来的每个模拟器引擎都和独立的工具（Qiskit、Stim、PyMatching、ldpc、NumPy）或公式（Grover 搜索）对过数，17 项比较都在允许的差异之内，表在 `docs/VERIFICATION.md` 末尾。
 - C++ 代码能用 MSVC、GCC、Clang 编译，也能编译成 WebAssembly。`pip install` 时自动编译，发布页另有现成的 wheel。
 
 **改正的**
@@ -51,7 +51,7 @@ QuantumVista 10.0.0，QShield 3.0.0。仓库改叫“矛与盾”，只留下讲
 
 ## 10.0.0 (2026-12-23)
 
-QuantumVista 10.0.0 and QShield 3.0.0. The repository is now called Spear and Shield. It keeps what can be explained and checked, rewritten around one thing: old locks hide a straight line, and new locks make it disappear.
+QuantumVista 10.0.0 and QShield 3.0.0. The repository is now called Spear and Shield. It keeps what can be explained and checked, rewritten around one thing: old locks hide a straight line, and ML-KEM makes such a line disappear.
 
 **New**
 
@@ -60,7 +60,7 @@ QuantumVista 10.0.0 and QShield 3.0.0. The repository is now called Spear and Sh
 - QShield completes FIPS 203, 204 and 205: checks of private keys, contexts, pre-hashing, external μ, all twelve SLH-DSA parameter sets, SHA-2, and messages whose length is not a whole number of bytes.
 - P2MR addresses and spending checks after the current draft of BIP-360.
 - QuantumVista has a new Shor engine: it is given the public key only, computes the exact probability of every reading, and reports two success rates. `quantumvista shor` draws the plate in the terminal.
-- Every simulator engine that stayed was compared with independent tools (Qiskit, Stim, PyMatching, ldpc, NumPy). All 17 comparisons are within their limits; the table is at the end of `docs/VERIFICATION.md`.
+- Every simulator engine that stayed was checked against an independent tool (Qiskit, Stim, PyMatching, ldpc, NumPy) or a known formula (Grover search). All 17 comparisons are within their limits; the table is at the end of `docs/VERIFICATION.md`.
 - The C++ code builds with MSVC, GCC and Clang, and to WebAssembly. `pip install` compiles it; the release page also has ready-made wheels.
 
 **Corrected**

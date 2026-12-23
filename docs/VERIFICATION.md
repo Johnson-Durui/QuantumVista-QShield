@@ -367,7 +367,7 @@ These are test vectors, run by the authors of the code. They are not a CAVP cert
 | bitcoin/bips | BIP-360 P2MR | spend | script-path spend | 12 | 12 | 0 |  |
 | bitcoin/bips | BIP-360 P2MR | spend | invalid spend | 11 | 11 | 0 |  |
 
-Repeat it: `python scripts/fetch_vectors.py`, then `qshield conformance --pack vectors-cache/full.jsonl.gz`. The installed package carries a smaller selection of the same files; `qshield conformance` runs it in seconds.
+Repeat it: `python scripts/fetch_vectors.py`, then `qshield conformance --pack vectors-cache/full.jsonl.gz`. The installed package carries a smaller selection of the same files; `qshield conformance` runs it in a minute or two.
 
 <!-- simulator:start -->
 ## QuantumVista against independent tools

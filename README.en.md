@@ -2,16 +2,16 @@
 
 <a href="https://johnson-durui.github.io/QuantumVista-QShield/"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero.en.dark.webp">
-  <img src="docs/images/hero.en.light.webp" width="1200" alt="Spear and Shield. Old locks hide a straight line, and a quantum computer sees it at a glance; new locks nudge every point off the line, and it is gone. The picture is a plate: on the left, bright points stand in straight rows, and a ruler laid on one of them reads 3 right, 5 up, so the key is 12; further to the right the points are nudged more and the rows dissolve into snow.">
+  <img src="docs/images/hero.en.light.webp" width="1200" alt="Spear and Shield. Old locks hide a straight line, and a quantum computer sees it at a glance; the new lock ML-KEM nudges every point, and the line is gone. The picture is a plate: on the left, bright points stand in straight rows, and a ruler laid on one of them reads 3 right, 5 up, so the key is 12; further to the right the points are nudged more and the rows dissolve into snow.">
 </picture></a>
 
 **[Open the page](https://johnson-durui.github.io/QuantumVista-QShield/)** · [Run it on your computer](#run-it-on-your-computer) · [Verification record](docs/VERIFICATION.md) · [What it cannot do](#what-it-cannot-do)
 
 A Bitcoin secret key is a number: how many hops to take along a curve, starting from a fixed point. Everyone can see where you landed, and an ordinary computer has a very hard time counting the hops back. A quantum computer can turn the landing point into a plate of bright points in straight rows. Measure the slope with a ruler and you have the secret key.
 
-The new quantum-resistant locks add a little error to every step. The rows dissolve, and there is nothing left to lay the ruler on.
+Of the new quantum-resistant locks, ML-KEM and ML-DSA add a little error to every step. The rows dissolve, and there is nothing left to lay the ruler on. The third, SLH-DSA, is built from hash functions and has no line to begin with.
 
-This repository is one web page and two programs about exactly that, and all of it is computed: every grain in the picture above is one reading, drawn from the exact probabilities the simulator worked out.
+This repository is one web page and two programs about exactly that, and all of it is computed: every grain in the picture above is one reading, drawn from the exact probabilities the simulator worked out. The right side of the picture is an illustration: the same small curve with errors added, not an attack on ML-KEM.
 
 <a href="https://johnson-durui.github.io/QuantumVista-QShield/"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/film.en.dark.webp">
@@ -84,7 +84,7 @@ One reading gives the key with probability 87.0%,
 or 91.9% if up to 9 nearby readings are checked against Q.
 ```
 
-It also simulates noisy circuits, tensor networks, spin chains and quantum error-correcting codes. [One table](quantumvista/README.md#english) says for every engine what it computes, whether that is exact, which independent tool it was compared with, and how large the difference was.
+It also simulates noisy circuits, tensor networks, spin chains and quantum error-correcting codes. [One table](quantumvista/README.md#english) says for every engine what it computes, whether that is exact, which independent tool or formula it was compared with, and how large the difference was.
 
 ### QShield
 
@@ -136,7 +136,7 @@ The curve is y² = x³ + 7, the same equation Bitcoin uses with far smaller numb
 
 ### The shield
 
-The right half of the picture at the top is the same simulation with a random error added to every step. ML-KEM rests on the same idea at a far larger size: an ML-KEM-768 public key is a set of equations in 768 unknowns, with every result nudged by −2 to 2. Without the error, the elimination taught at school solves it in a few seconds. With it, elimination returns wrong numbers, and the time taken by the best known attacks grows exponentially with the number of unknowns.
+The right side of the picture at the top is an illustration: the same small curve, with a random error added to every step to show the idea. The real ML-KEM is far larger: an ML-KEM-768 public key is a set of equations in 768 unknowns, with every result nudged by −2 to 2. Without the error, the elimination taught at school solves it in a few seconds. With it, elimination returns wrong numbers, and the time taken by the best known attacks grows exponentially with the number of unknowns.
 
 ## Test results
 

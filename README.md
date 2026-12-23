@@ -2,16 +2,16 @@
 
 <a href="https://johnson-durui.github.io/QuantumVista-QShield/"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero.zh.dark.webp">
-  <img src="docs/images/hero.zh.light.webp" width="1200" alt="矛与盾。旧锁里藏着一条直线，量子计算机一眼就能看见；新锁把每个点都推歪了一点，线就找不回来了。图是一张底片：左边的亮点排成一行行直线，尺子搭在一个亮点上，读出右 3、上 5，钥匙是 12；越往右，点被推得越歪，直线散成了雪花。">
+  <img src="docs/images/hero.zh.light.webp" width="1200" alt="矛与盾。旧锁里藏着一条直线，量子计算机一眼就能看见；新锁 ML-KEM 把每个点推歪一点，线就找不回来了。图是一张底片：左边的亮点排成一行行直线，尺子搭在一个亮点上，读出右 3、上 5，钥匙是 12；越往右，点被推得越歪，直线散成了雪花。">
 </picture></a>
 
 **[打开网页](https://johnson-durui.github.io/QuantumVista-QShield/)** · [装到自己的电脑](#装到自己的电脑) · [验证记录](docs/VERIFICATION.md) · [它做不到什么](#它做不到什么)
 
 比特币的私钥是一个数：从起点出发，在一条曲线上跳了多少步。别人只看得见落点，普通计算机很难倒推回去；量子计算机却能把落点变成一张底片，亮点排成直线，用尺子量一量斜率，就读出了私钥。
 
-新的抗量子密码给每一步都加一点误差。直线散了，尺子没有地方搭。
+新的抗量子密码里，ML-KEM 和 ML-DSA 给每一步都加一点误差。直线散了，尺子没有地方搭。第三种，SLH-DSA，只靠哈希函数，里面本来就没有直线。
 
-这里有一个网页和两个程序，讲的就是这件事，而且都真的在算：上图的每一粒，都是模拟器按精确概率抽出的一次读数。
+这里有一个网页和两个程序，讲的就是这件事，而且都真的在算：上图的每一粒，都是模拟器按精确概率抽出的一次读数。图的右边是示意：同一条小曲线，人为加了误差，不是在攻击 ML-KEM。
 
 <a href="https://johnson-durui.github.io/QuantumVista-QShield/"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/film.zh.dark.webp">
@@ -84,7 +84,7 @@ One reading gives the key with probability 87.0%,
 or 91.9% if up to 9 nearby readings are checked against Q.
 ```
 
-它还能模拟含噪线路、张量网络、自旋链和量子纠错码。每个引擎算什么、精确不精确、和哪个独立的工具比过、差了多少，[一张表](quantumvista/README.md)写清楚。
+它还能模拟含噪线路、张量网络、自旋链和量子纠错码。每个引擎算什么、精确不精确、和哪个独立的工具或公式比过、差了多少，[一张表](quantumvista/README.md)写清楚。
 
 ### QShield
 
@@ -136,7 +136,7 @@ flowchart LR
 
 ### 盾
 
-最上面那张图的右半边还是同一个模拟，只是每一步都加了随机误差。ML-KEM 用的是同一个道理，规模大得多：ML-KEM-768 的公钥是一组有 768 个未知数的方程，每个结果都被推歪了 −2 到 2。没有误差，中学学过的消元法几秒钟就能把它解出来；有了误差，消元法只会算出错数，已知最好的攻击所需的时间也随未知数的个数指数增长。
+最上面那张图的右边是示意：还是那条小曲线，每一步人为加了随机误差，用来说明道理。真的 ML-KEM 规模大得多：ML-KEM-768 的公钥是一组有 768 个未知数的方程，每个结果都被推歪了 −2 到 2。没有误差，中学学过的消元法几秒钟就能把它解出来；有了误差，消元法只会算出错数，已知最好的攻击所需的时间也随未知数的个数指数增长。
 
 ## 验算结果
 

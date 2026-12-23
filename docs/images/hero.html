@@ -37,8 +37,8 @@ if (q.get('theme')) document.documentElement.dataset.theme = q.get('theme');
 document.documentElement.lang = en ? 'en' : 'zh-CN';
 document.querySelector('h1').textContent = en ? 'Spear and Shield' : '矛与盾';
 document.querySelector('p').innerHTML = en
-  ? 'Old locks hide a straight line, and a quantum computer sees it at a glance.<br>New locks nudge every point off the line, and it is gone.'
-  : '旧锁里藏着一条直线，量子计算机一眼就能看见。<br>新锁把每个点都推歪了一点，线就找不回来了。';
+  ? 'Old locks hide a straight line, and a quantum computer sees it at a glance.<br>The new lock ML-KEM nudges every point, and the line is gone.'
+  : '旧锁里藏着一条直线，量子计算机一眼就能看见。<br>新锁 ML-KEM 把每个点推歪一点，线就找不回来了。';
 
 const W = 1200, H = 570, SCALE = 2, D = 12, KMAX = 13, m = 7, M = 1 << m;
 const cell = +(q.get('cell') ?? 5.8), cx = +(q.get('cx') ?? 470), cy = +(q.get('cy') ?? 292); // where the reading (0, 0) lies

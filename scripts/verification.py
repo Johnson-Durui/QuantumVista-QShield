@@ -122,7 +122,7 @@ def render(rep: runner.Report, simulator: str) -> str:
         runner.markdown_table(rep),
         "",
         "Repeat it: `python scripts/fetch_vectors.py`, then `qshield conformance --pack vectors-cache/full.jsonl.gz`. "
-        "The installed package carries a smaller selection of the same files; `qshield conformance` runs it in seconds.",
+        "The installed package carries a smaller selection of the same files; `qshield conformance` runs it in a minute or two.",
         "",
         SIM_START,
         simulator.strip(),
