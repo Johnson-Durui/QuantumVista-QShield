@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import platform
 import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List
@@ -317,10 +318,15 @@ def phenomenological_vs_stim() -> List[Dict[str, Any]]:
             ours, on_stim, trials))
         same = pymatching.Matching.from_check_matrix(code.hz, repetitions=rounds + 1, faults_matrix=logical[None, :])
         k = 4000
-        theirs = np.array([same.decode(e.T, return_weight=True)[1] for e in events[:k]])
+        decoded = [same.decode(e.T, return_weight=True) for e in events[:k]]
+        theirs = np.array([w for _, w in decoded])
         rows.append(dict(engine="phenomenological decoder", tool=f"PyMatching {pymatching.__version__}", what=(
             f"weight of the minimum-weight correction on the same {k} Stim samples, same graph and weights, "
             f"{model}"), cases=k, diff=float(np.max(np.abs(weight[:k] - theirs))), limit=1e-6))
+        rows.append(dict(engine="phenomenological decoder", tool=f"PyMatching {pymatching.__version__}", what=(
+            f"for information: samples among these {k} where the two decoders choose different corrections of the same "
+            f"weight and the logical result differs, {model}"), cases=k,
+            diff=sum(int(f[0]) != int(o) for (f, _), o in zip(decoded, flip[:k])), limit=None))
         dem = pymatching.Matching.from_detector_error_model(c.detector_error_model(decompose_errors=True))
         better = int(np.sum(dem.decode_batch(det)[:, 0] != obs[:, 0]))
         rows.append({**rate_row("phenomenological decoder", f"Stim {stim.__version__} + PyMatching "
@@ -420,6 +426,8 @@ def main(argv: List[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "simulator.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     lines = ["## QuantumVista against independent tools", "",
+             f"Written by `quantumvista/tests/reference/run_reference.py` on {platform.system()}, {platform.machine()}. CI runs the same",
+             "comparisons on Linux and fails outside the limits; the last digits differ from one compiler to the next.", "",
              "| engine | compared with | what is compared | cases | largest difference |",
              "|---|---|---|---:|---|"]
     lines += [f"| {r['engine']} | {r['tool']} | {r['what']} | {r['cases']} | {fmt(r)} |" for r in rows]
@@ -428,8 +436,8 @@ def main(argv: List[str] | None = None) -> int:
     lines += ["", f"{len(checked) - len(failed)} of {len(checked)} comparisons are within their limits."
               + (f" Outside: {', '.join(failed)}." if failed else ""),
               "For error rates the limit is four standard deviations of the difference of two independent estimates.",
-              "Where several corrections have the same minimum weight, two matching decoders may pick different ones;",
-              "this changes single shots, not the error rates.",
+              "Where several corrections have the same minimum weight, two matching decoders may pick different ones; this changes",
+              "single shots, not the error rates. Rows marked \"for information\" have no limit and are not counted.",
               ""]
     (out / "simulator.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))

@@ -1,6 +1,6 @@
 # QuantumVista
 
-**中文** · [English](#english)
+**中文** · [English](#english) · [回到矛与盾](../README.md)
 
 用 C++20 写的量子线路模拟器，Python 调用。每个引擎都和一个独立的工具对照过：NumPy、Qiskit、Stim、PyMatching 或 ldpc。下表的数字来自 `tests/reference/run_reference.py`，可以自己重跑。这里没有量子硬件；编译器用的三台“设备”是虚构的，名字后面都标着 simulated。
 
@@ -27,6 +27,8 @@ PyMatching 如果用 Stim 错误模型给出的权重（合并平行边），在
 ```
 pip install "./quantumvista[server]"   # 安装时编译 C++ 库，需要 C++20 编译器
 quantumvista doctor                    # 用已知结果检查库
+quantumvista shor                      # 在终端里画出 Shor 算法的底片，读出私钥
+quantumvista run circuit.qasm          # 模拟一条 OpenQASM 2 线路
 quantumvista serve                     # 本地 JSON 接口，只监听 127.0.0.1，启动时打印令牌
 ```
 
@@ -60,6 +62,8 @@ Also in Python: OpenQASM 2 input and output, a compiler with SABRE routing (the 
 ```
 pip install "./quantumvista[server]"   # compiles the C++ library during installation (needs a C++20 compiler)
 quantumvista doctor                    # checks the library against known results
+quantumvista shor                      # draws the plate of Shor's algorithm and reads the secret key off it
+quantumvista run circuit.qasm          # simulates an OpenQASM 2 circuit
 quantumvista serve                     # local JSON API on 127.0.0.1 only; prints a token at start-up
 ```
 

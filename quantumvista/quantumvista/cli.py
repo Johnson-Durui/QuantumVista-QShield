@@ -3,6 +3,7 @@
   doctor                 check the native library with computations of known result
   run circuit.qasm       simulate an OpenQASM 2 circuit and print the counts
   compile circuit.qasm   compile it for a simulated device and print the new circuit
+  shor                   draw the plate of Shor's algorithm on a small curve and read the secret key off it
   serve                  start the local JSON API on 127.0.0.1 (needs the "server" extra)
 """
 
@@ -124,6 +125,27 @@ def _cmd_compile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_shor(args: argparse.Namespace) -> int:
+    from .verticals.plate import CURVE, report
+    from .verticals.shor_ecdlp import multiply_point, point_order
+
+    p, a, b, g = CURVE["p"], CURVE["a"], CURVE["b"], CURVE["g"]
+    if args.public_key:
+        try:
+            x, y = (int(v) for v in args.public_key.split(","))
+        except ValueError:
+            raise ValueError("--public-key must be two numbers, for example 37,36") from None
+        q = (x, y)
+    else:
+        order = point_order(p, a, b, g)
+        if not 1 <= args.secret < order:
+            raise ValueError(f"--secret must be 1 to {order - 1}")
+        q = multiply_point(p, a, b, g, args.secret)
+    text, secret = report(q)
+    print(text)
+    return 0 if secret else 1
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     loopback = {"127.0.0.1", "localhost", "::1", "[::1]"}
     if args.host not in loopback and not args.allow_remote:
@@ -167,6 +189,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--level", type=int, choices=(0, 1, 2, 3), default=3)
     p.set_defaults(func=_cmd_compile)
 
+    p = sub.add_parser("shor", help="draw the plate of Shor's algorithm on a curve of 31 points and read the key off it")
+    p.add_argument("--secret", type=int, default=12, help="secret key, 1 to 30; only its public key goes into the simulator")
+    p.add_argument("--public-key", metavar="X,Y", help="give a public key instead, and let the plate find the secret")
+    p.set_defaults(func=_cmd_shor)
+
     p = sub.add_parser("serve", help="start the local JSON API (needs the server extra)")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
@@ -174,6 +201,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.set_defaults(func=_cmd_serve)
 
     args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         return args.func(args)
     except (ValueError, OSError, NativeError, NativeCoreUnavailable) as exc:
