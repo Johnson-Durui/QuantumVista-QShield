@@ -295,15 +295,16 @@ struct MpsState {
         std::vector<double> S;
         complex_jacobi_svd(mat, rows, cols, U_svd, S, Vdag_svd);
         const int full_r = static_cast<int>(S.size());
-        double norm2_all = 0.0;
-        for (int k = 0; k < full_r; ++k) norm2_all += S[k] * S[k];
         const int keep = std::min(rank_of(S), chi_max);
         double norm2_keep = 0.0;
         for (int k = 0; k < keep; ++k) norm2_keep += S[k] * S[k];
+        double norm2_disc = 0.0;
+        for (int k = keep; k < full_r; ++k) norm2_disc += S[k] * S[k];
+        const double norm2_all = norm2_keep + norm2_disc;
         if (norm2_all > 0.0) {
-            const double eps = std::max(0.0, (norm2_all - norm2_keep) / norm2_all);
+            const double eps = std::min(1.0, norm2_disc / norm2_all);
             discarded_weight += eps;
-            fs_angle += std::acos(std::sqrt(std::max(0.0, 1.0 - eps)));
+            fs_angle += std::asin(std::sqrt(eps));
         }
 
         const double inv_norm = 1.0 / std::sqrt(std::max(1e-300, norm2_keep));

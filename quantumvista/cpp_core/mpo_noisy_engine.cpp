@@ -394,9 +394,7 @@ struct NoisyMpoState {
         const int full_r = static_cast<int>(S.size());
 
         int keep = 0;
-        double norm2_all = 0.0;
         double norm2_keep = 0.0;
-        for (int k = 0; k < full_r; ++k) norm2_all += S[static_cast<size_t>(k)] * S[static_cast<size_t>(k)];
         for (int k = 0; k < std::min(full_r, chi_max); ++k) {
             if (S[static_cast<size_t>(k)] > 1e-13 || k == 0) {
                 ++keep;
@@ -404,8 +402,11 @@ struct NoisyMpoState {
             }
         }
         keep = std::max(1, keep);
+        double norm2_disc = 0.0;
+        for (int k = keep; k < full_r; ++k) norm2_disc += S[static_cast<size_t>(k)] * S[static_cast<size_t>(k)];
+        const double norm2_all = norm2_keep + norm2_disc;
         if (norm2_all > 1e-30) {
-            truncated_weight += std::max(0.0, (norm2_all - norm2_keep) / norm2_all);
+            truncated_weight += norm2_disc / norm2_all;
         }
 
         // Left tensor = U, right tensor = diag(S) V^dagger.
