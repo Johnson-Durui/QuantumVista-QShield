@@ -1,6 +1,5 @@
 """The four engines behind `run_qasm` agree with each other and with NumPy."""
 
-import math
 
 import numpy as np
 import pytest

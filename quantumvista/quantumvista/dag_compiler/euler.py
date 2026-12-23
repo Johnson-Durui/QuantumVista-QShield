@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import cmath
 import math
-from typing import List, Sequence, Tuple
+from typing import List, Tuple
 
 from ..statevector import GateOp, QuantumCircuit, gate_matrix_2x2
 

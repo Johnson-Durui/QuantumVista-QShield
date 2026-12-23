@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass
 from typing import Dict, List, Tuple
 
 from ..hardware.backends import VirtualQPU
-from ..statevector import GateOp, QuantumCircuit
+from ..statevector import QuantumCircuit
 
 
 @dataclass

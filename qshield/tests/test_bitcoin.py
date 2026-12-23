@@ -2,7 +2,6 @@
 and a comparison with an independent pure-Python secp256k1."""
 
 import hashlib
-import os
 import random
 
 import pytest

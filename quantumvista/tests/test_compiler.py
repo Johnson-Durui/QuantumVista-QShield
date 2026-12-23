@@ -8,7 +8,7 @@ import pytest
 
 from quantumvista import (
     BACKEND_FLEET, CircuitDAG, GateOp, QuantumCircuit, QuantumPassManager, decompose_to_cx, from_qasm2,
-    fuse_and_lower_1q_runs, get_backend, optimize_circuit, to_qasm2,
+    fuse_and_lower_1q_runs, get_backend, optimize_circuit,
 )
 from quantumvista.simulators.cpp_engine import run_statevector_cpp
 

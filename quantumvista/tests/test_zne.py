@@ -1,12 +1,10 @@
 """Zero-noise extrapolation: exact folding, readout on every branch, fixed weights, shots honoured."""
 
-import math
 
 import numpy as np
 import pytest
 
 from quantumvista import QuantumCircuit
-from quantumvista.statevector import GateOp
 from quantumvista.verticals import compare_noise_and_zne, fold_circuit_globally, invert_gate
 
 from numpy_reference import run_circuit

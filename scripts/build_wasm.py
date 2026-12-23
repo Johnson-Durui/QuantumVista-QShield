@@ -12,8 +12,8 @@ sources (QS_API in qshield_export.h, QV_API in the simulator files).
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import hashlib
-import os
 import re
 import subprocess
 import sys
@@ -68,9 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("modules", nargs="*", default=list(MODULES))
     args = ap.parse_args(argv)
-    try:
-        import ziglang  # noqa: F401
-    except ImportError:
+    if importlib.util.find_spec("ziglang") is None:
         print(f"Zig is needed: pip install ziglang=={ZIG_VERSION}", file=sys.stderr)
         return 2
     for name in args.modules:

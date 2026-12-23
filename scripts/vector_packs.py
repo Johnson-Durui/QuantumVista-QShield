@@ -57,7 +57,6 @@ def _acvp_cases(cache: Path) -> Iterator[dict]:
 
     for fname in ("ML-KEM-encapDecap-FIPS203", "ML-KEM-encapDecap-FIPS203-tr1"):
         d = _load(cache, f"acvp/{fname}.json")
-        rev = "tr1" if fname.endswith("tr1") else "r1"
         for g in d["testGroups"]:
             fn = g["function"]
             for t in g["tests"]:

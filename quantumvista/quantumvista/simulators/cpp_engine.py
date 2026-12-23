@@ -21,8 +21,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from .. import native as _native
-from ..native import NativeError
-from ..statevector import GateOp, QuantumCircuit, StatevectorSimulator
+from ..statevector import GateOp, QuantumCircuit
 
 # Gate codes of cpp_core/qv_gates.h (the MPS, MPO and density-matrix engines use the same codes for the
 # gates they implement).

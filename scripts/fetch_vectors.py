@@ -23,7 +23,6 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import json
 import sys
