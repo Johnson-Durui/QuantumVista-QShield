@@ -1,48 +1,57 @@
+# Alternative to build_native.py for people who prefer CMake.
+#   cmake -S cpp_core -B build && cmake --build build --config Release
+# Then point QUANTUMVISTA_LIB at the library, or copy it into quantumvista/_native/.
+# The library is portable by default; QV_NATIVE tunes it for this CPU.
 cmake_minimum_required(VERSION 3.16)
 project(quantumvista_core LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
 
-find_package(OpenMP)
+option(QV_NATIVE "Optimise for the build machine (not portable)" OFF)
+option(QV_OPENMP "Use OpenMP threads" OFF)
+option(QV_STRICT "Treat warnings as errors" OFF)
 
 add_library(quantumvista_core SHARED
-    statevector_avx2.cpp
+    statevector.cpp
     stabilizer_bitpacked.cpp
-    mps_engine.cpp
-    pqc_ntt_engine.cpp
-    surface_qec_engine.cpp
-    spacetime_qec_engine.cpp
-    qldpc_bposd_engine.cpp
     density_matrix_engine.cpp
-    vqa_gradient_engine.cpp
     mpo_noisy_engine.cpp
-    pauli_twirling_engine.cpp
-    dmrg_and_tebd_engine.cpp
-    fermion_fci_davidson.cpp
-    magic_state_distill_engine.cpp
-    bosonic_gkp_cat_engine.cpp
-    rydberg_neutral_atom_engine.cpp
-    fermion_hubbard_trotter.cpp
-    floquet_time_crystal_engine.cpp
-    quantum_boltzmann_qbm.cpp
-    bose_hubbard_boson_sampling.cpp
-    topological_majorana_braiding.cpp
-    tensor_network_peps_2d.cpp
-    quantum_chemistry_uccsd_engine.cpp
-    qec_neural_mwpm_fusion.cpp
-    quantum_annealing_spin_glass.cpp
-    shor_ecdlp_grover_engine.cpp
+    mps_engine.cpp
+    tebd_spin_chain.cpp
+    lanczos_pauli.cpp
+    vqa_gradient_engine.cpp
+    surface_qec_engine.cpp
+    phenomenological_qec.cpp
+    qldpc_bposd_engine.cpp
+    grover_search.cpp
+    shor_ecdlp.cpp
 )
+target_include_directories(quantumvista_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(MSVC)
-    target_compile_options(quantumvista_core PRIVATE /utf-8 /W4 /WX /O2 /arch:AVX2 /openmp /EHsc)
+    target_compile_options(quantumvista_core PRIVATE /utf-8 /W4 /permissive- /EHsc)
+    if(QV_NATIVE)
+        target_compile_options(quantumvista_core PRIVATE /arch:AVX2)
+    endif()
+    if(QV_STRICT)
+        target_compile_options(quantumvista_core PRIVATE /WX)
+    endif()
 else()
-    target_compile_options(quantumvista_core PRIVATE -Wall -Wextra -Werror -O3)
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-        target_compile_options(quantumvista_core PRIVATE -mavx2 -mfma)
+    target_compile_options(quantumvista_core PRIVATE -Wall -Wextra)
+    if(QV_NATIVE)
+        target_compile_options(quantumvista_core PRIVATE -march=native)
     endif()
-    if(OpenMP_CXX_FOUND)
-        target_link_libraries(quantumvista_core PRIVATE OpenMP::OpenMP_CXX)
+    if(QV_STRICT)
+        target_compile_options(quantumvista_core PRIVATE -Werror)
     endif()
+endif()
+
+if(QV_OPENMP)
+    find_package(OpenMP REQUIRED)
+    target_link_libraries(quantumvista_core PRIVATE OpenMP::OpenMP_CXX)
 endif()

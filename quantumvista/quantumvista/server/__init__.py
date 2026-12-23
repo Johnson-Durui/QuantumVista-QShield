@@ -1,7 +1,5 @@
-"""
-QuantumVista Production REST Server Subpackage
-"""
+"""Local JSON API (needs the "server" extra: pip install "quantumvista[server]")."""
 
-from .api_server import QuantumVistaPlatformApp, run_production_server
+from .app import LOOPBACK, create_app
 
-__all__ = ["QuantumVistaPlatformApp", "run_production_server"]
+__all__ = ["LOOPBACK", "create_app"]

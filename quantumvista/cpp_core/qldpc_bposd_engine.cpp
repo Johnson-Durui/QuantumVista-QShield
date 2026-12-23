@@ -1,8 +1,16 @@
-// QuantumVista Cloud v4.4 — C++20 OpenMP Min-Sum BP + OSD-1 Decoder for Quantum LDPC Codes
-// Accelerates IBM Nature 2024 Bivariate Bicycle Codes ([[72, 12, 6]] & [[144, 12, 12]] Gross Code):
-//   1. Normalized Min-Sum Belief Propagation (BP, alpha=0.80, up to 40 iterations)
-//   2. Bit-Packed GF(2) Gaussian Elimination Ordered Statistics Decoding (OSD-0 + OSD-1 Sweep)
-//   3. OpenMP multi-core parallel Monte Carlo measuring exact k-logical-qubit block error rate!
+// Quantum LDPC codes under independent X errors with perfect syndrome
+// measurement ("code capacity"), decoded by belief propagation and ordered
+// statistics decoding (BP+OSD; Panteleev and Kalachev 2021, Roffe et al. 2020).
+//
+//   1. Normalised min-sum belief propagation (scaling 0.80).
+//   2. If its answer does not reproduce the syndrome: Gaussian elimination over
+//      GF(2) on the columns sorted by reliability (OSD-0), then a combination
+//      sweep over the free columns: the 28 least reliable one at a time and all
+//      pairs of the 12 least reliable. The lightest solution wins; ties go to the
+//      one belief propagation finds more likely.
+//
+// A trial fails when any of the k logical operators is flipped after correction.
+// Used with the bivariate bicycle codes of Bravyi et al. (Nature 627, 778, 2024).
 
 #include <algorithm>
 #include <array>
@@ -11,32 +19,9 @@
 #include <cstdint>
 #include <numeric>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API extern "C" __declspec(dllexport)
-#else
-#define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
-
-struct SplitMix64LDPC {
-    uint64_t state;
-    explicit SplitMix64LDPC(uint64_t s) : state(s) {}
-    inline uint64_t next_u64() {
-        uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
-        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-        return z ^ (z >> 31);
-    }
-    inline double next_double() {
-        return static_cast<double>(next_u64() >> 11) * (1.0 / 9007199254740992.0);
-    }
-};
 
 struct SparseParityCode {
     int m = 0; // number of checks (rows of H)
@@ -87,9 +72,9 @@ struct SparseParityCode {
     }
 };
 
-// Bit-packed GF(2) OSD-0 + OSD-1 (Combination Sweep over top 16 soft-unreliable non-pivot cols)
-// Supports up to n <= 256 (4 uint64_t words per row) with ultra-fast XOR row ops!
-inline void solve_osd1_gf2(
+// Ordered statistics decoding with a combination sweep. Rows are bit-packed in five 64-bit
+// words: up to 319 columns and the syndrome column.
+void solve_osd_cs(
     const SparseParityCode& code,
     const std::vector<uint8_t>& syn,
     const std::vector<double>& post_llr,
@@ -99,16 +84,15 @@ inline void solve_osd1_gf2(
     const int n = code.n;
     std::fill(out_corr.begin(), out_corr.end(), uint8_t{0});
 
-    // Sort variable columns in ascending order of |post_llr| (Wait: lower LLR = higher error probability!
-    // Specifically post_llr = log(P(e=0)/P(e=1)), so SMALLEST post_llr = MOST likely to be 1!)
+    // post_llr = ln(P(no error) / P(error)): the smallest value is the likeliest error, so sort ascending.
     std::vector<int> order(n);
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [&](int a, int b) {
         return post_llr[a] < post_llr[b];
     });
 
-    // Build augmented matrix [H_ordered | syn] using 4x uint64_t words (supports n <= 255 + 1 rhs bit)
-    constexpr int MAX_W = 5; // supports up to 319 cols + rhs
+    // Augmented matrix [H with sorted columns | syndrome].
+    constexpr int MAX_W = 5;
     const int rhs_col = n;
     const int n_words = (rhs_col + 64) / 64;
     std::vector<std::array<uint64_t, MAX_W>> mat(m);
@@ -125,7 +109,7 @@ inline void solve_osd1_gf2(
         }
     }
 
-    // Gauss-Jordan elimination selecting pivot columns left-to-right (most likely erroneous first!)
+    // Gauss-Jordan elimination, pivots from the likeliest column on.
     std::vector<int> pivot_col_for_row(m, -1);
     std::vector<uint8_t> is_pivot(n, uint8_t{0});
     int rank = 0;
@@ -143,7 +127,7 @@ inline void solve_osd1_gf2(
         if (piv == -1) continue;
         if (piv != rank) std::swap(mat[piv], mat[rank]);
 
-        // Eliminate both above and below (full RREF!) so OSD-0 and OSD-1 are O(rank) lookups!
+        // Clear the column above and below the pivot, so that later steps only read rows.
         for (int r = 0; r < m; ++r) {
             if (r != rank && (mat[r][w_idx] & bit)) {
                 for (int w = 0; w < n_words; ++w) mat[r][w] ^= mat[rank][w];
@@ -165,8 +149,8 @@ inline void solve_osd1_gf2(
     }
 
     auto ml_cost = [&](const std::vector<uint8_t>& sol_ord) -> double {
-        // Exact i.i.d. BSC Maximum-Likelihood objective: minimize Hamming weight,
-        // breaking ties using soft BP posterior reliability!
+        // Equal error probabilities: the likeliest solution has the fewest errors. The clamped
+        // reliability sum only decides between solutions of equal weight.
         double wt = 0.0;
         double tie = 0.0;
         for (int col = 0; col < n; ++col) {
@@ -181,7 +165,7 @@ inline void solve_osd1_gf2(
     std::vector<uint8_t> best_sol = base_sol;
     double best_cost = ml_cost(base_sol);
 
-    // OSD-CS (Combination Sweep): top 28 single flips + top 12 pairwise flips in unreliable free columns
+    // Combination sweep, first part: flip one of the 28 least reliable free columns.
     std::vector<int> free_cols;
     free_cols.reserve(28);
     for (int col = 0; col < n && static_cast<int>(free_cols.size()) < 28; ++col) {
@@ -208,7 +192,7 @@ inline void solve_osd1_gf2(
         }
     }
 
-    // Order-2 combination sweep across top 12 least-reliable free columns
+    // Second part: flip two of the 12 least reliable free columns.
     const int n_pair = std::min(12, static_cast<int>(free_cols.size()));
     for (int i = 0; i < n_pair; ++i) {
         int fc1 = free_cols[i];
@@ -239,7 +223,7 @@ inline void solve_osd1_gf2(
     }
 }
 
-} // namespace
+}  // namespace
 
 QV_API int32_t qv_qldpc_bposd_monte_carlo(
     int32_t num_checks,
@@ -253,11 +237,15 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
     int32_t num_trials,
     uint64_t seed,
     int32_t* out_logical_block_failures,
-    int32_t* out_bp_converged_count,
-    double* out_avg_decode_us
+    int32_t* out_decoded_trials,       // trials with a non-zero syndrome; the others need no decoder
+    int32_t* out_bp_converged_count,   // of those, how many belief propagation solved alone
+    double* out_avg_decode_us          // per decoded trial
 ) {
-    if (num_checks <= 0 || num_vars <= 0 || num_vars > 300 || num_logical <= 0 || num_trials <= 0) {
-        return -1;
+    if (!h_mat || !l_mat || !out_logical_block_failures || !out_decoded_trials || !out_bp_converged_count ||
+        !out_avg_decode_us || num_checks < 1 || num_checks > 1000 || num_vars < 1 || num_vars > 300 ||
+        num_logical < 1 || num_logical > num_vars || max_bp_iters < 1 || max_bp_iters > 10000 || num_trials < 1 ||
+        !qv::prob_ok(p_error)) {
+        return QV_ERR_ARG;
     }
 
     SparseParityCode code;
@@ -265,13 +253,14 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
 
     const double p_cl = std::clamp(p_error, 1e-6, 0.45);
     const double chan_llr = std::log((1.0 - p_cl) / p_cl);
-    const double alpha = 0.80; // Normalized Min-Sum scaling factor
+    const double alpha = 0.80;  // min-sum scaling factor
 
     int32_t block_fails = 0;
+    int32_t decoded = 0;
     int32_t bp_ok_cnt = 0;
-    double total_decode_ns = 0.0;
+    double total_decode_us = 0.0;
 
-    #pragma omp parallel reduction(+:block_fails,bp_ok_cnt,total_decode_ns)
+    QV_OMP(omp parallel reduction(+:block_fails,decoded,bp_ok_cnt,total_decode_us))
     {
         std::vector<uint8_t> err(num_vars, uint8_t{0});
         std::vector<uint8_t> syn(num_checks, uint8_t{0});
@@ -280,9 +269,9 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
         std::vector<double> r_c2v(code.num_edges, 0.0);
         std::vector<double> post_llr(num_vars, 0.0);
 
-        #pragma omp for schedule(dynamic, 32)
+        QV_OMP(omp for schedule(dynamic, 32))
         for (int trial = 0; trial < num_trials; ++trial) {
-            SplitMix64LDPC rng(seed ^ (static_cast<uint64_t>(trial + 1) * 0x9e3779b97f4a7c15ULL));
+            auto rng = qv::SplitMix64::for_trial(seed, static_cast<uint64_t>(trial));
 
             bool any_err = false;
             for (int v = 0; v < num_vars; ++v) {
@@ -290,10 +279,7 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
                 err[v] = bit;
                 if (bit) any_err = true;
             }
-            if (!any_err) {
-                ++bp_ok_cnt;
-                continue;
-            }
+            if (!any_err) continue;
 
             bool any_syn = false;
             for (int c = 0; c < num_checks; ++c) {
@@ -303,18 +289,17 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
                 if (par) any_syn = true;
             }
 
-            auto t0 = std::chrono::steady_clock::now();
+            const auto t0 = std::chrono::steady_clock::now();
             if (!any_syn) {
                 std::fill(corr.begin(), corr.end(), uint8_t{0});
-                ++bp_ok_cnt;
             } else {
-                // Initialize variable-to-check messages to channel LLR
+                ++decoded;
                 std::fill(q_v2c.begin(), q_v2c.end(), chan_llr);
                 std::fill(r_c2v.begin(), r_c2v.end(), 0.0);
 
                 bool converged = false;
                 for (int it = 0; it < max_bp_iters; ++it) {
-                    // Check-to-Variable Normalized Min-Sum update
+                    // Check-to-variable messages: product of signs, minimum of magnitudes.
                     for (int c = 0; c < num_checks; ++c) {
                         const auto& eids = code.check_edge_ids[c];
                         const int deg = static_cast<int>(eids.size());
@@ -343,7 +328,7 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
                         }
                     }
 
-                    // Variable-to-Check update & hard decision
+                    // Variable-to-check messages and the hard decision.
                     for (int v = 0; v < num_vars; ++v) {
                         const auto& eids = code.var_edge_ids[v];
                         double total = chan_llr;
@@ -364,16 +349,14 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
                 if (converged) {
                     ++bp_ok_cnt;
                 } else if (enable_osd) {
-                    solve_osd1_gf2(code, syn, post_llr, corr);
+                    solve_osd_cs(code, syn, post_llr, corr);
                 }
             }
-            auto t1 = std::chrono::steady_clock::now();
-            total_decode_ns += static_cast<double>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()
-            );
+            const auto t1 = std::chrono::steady_clock::now();
+            total_decode_us += std::chrono::duration<double, std::micro>(t1 - t0).count();
 
-            // Check if ANY of the k logical Z observables flipped on residual (err ^ corr)
-            bool log_err = false;
+            // A correction that misses the syndrome (BP alone may do that) is a failure of its own.
+            bool log_err = !code.check_syndrome(corr, syn);
             for (int l = 0; l < num_logical; ++l) {
                 uint8_t par = 0;
                 const uint8_t* l_row = &code.l_dense[static_cast<size_t>(l) * num_vars];
@@ -389,8 +372,9 @@ QV_API int32_t qv_qldpc_bposd_monte_carlo(
         }
     }
 
-    if (out_logical_block_failures) *out_logical_block_failures = block_fails;
-    if (out_bp_converged_count) *out_bp_converged_count = bp_ok_cnt;
-    if (out_avg_decode_us) *out_avg_decode_us = (total_decode_ns / num_trials) / 1000.0;
-    return 0;
+    *out_logical_block_failures = block_fails;
+    *out_decoded_trials = decoded;
+    *out_bp_converged_count = bp_ok_cnt;
+    *out_avg_decode_us = decoded > 0 ? total_decode_us / decoded : 0.0;
+    return QV_OK;
 }

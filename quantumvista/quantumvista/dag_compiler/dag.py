@@ -1,10 +1,4 @@
-"""
-QuantumVista — Directed Acyclic Graph (CircuitDAG) Intermediate Representation
-==============================================================================
-
-现代工业量子编译器（如 Qiskit Terra DAGCircuit、Quantinuum TKET）不直接在线性列表上做优化，
-而是把量子门构建为有向无环图 (DAG)，以便精准分析拓扑前驱后继、关键路径深度与可并行门层。
-"""
+"""Dependency graph of a circuit: a gate depends on the gate before it on each of its qubits."""
 
 from __future__ import annotations
 
@@ -16,7 +10,7 @@ from ..statevector import GateOp, QuantumCircuit
 
 @dataclass
 class DAGNode:
-    """DAG 中的单个量子门算子节点."""
+    """One gate and its neighbours in the graph."""
 
     node_id: int
     op: GateOp
@@ -26,7 +20,7 @@ class DAGNode:
 
 
 class CircuitDAG:
-    """量子线路有向无环图中间表示 (Quantum Circuit DAG IR)."""
+    """Directed acyclic graph of the gates of a circuit."""
 
     def __init__(self, num_qubits: int, name: str = "dag") -> None:
         self.num_qubits = num_qubits
@@ -57,7 +51,7 @@ class CircuitDAG:
         return nid
 
     def topological_nodes(self) -> List[DAGNode]:
-        """Kahn 算法输出稳定拓扑序节点列表."""
+        """Gates in an order that respects every dependency (Kahn, smallest id first)."""
         in_deg = {nid: len(n.predecessors) for nid, n in self.nodes.items()}
         ready = sorted(nid for nid, deg in in_deg.items() if deg == 0)
         order: List[DAGNode] = []
@@ -73,7 +67,7 @@ class CircuitDAG:
         return order
 
     def parallel_layers(self) -> List[List[GateOp]]:
-        """按时间步切片导出所有可同时并行执行的量子门层 (ASAP Parallel Layers)."""
+        """Gates grouped into layers that can run at the same time, each as early as possible."""
         in_deg = {nid: len(n.predecessors) for nid, n in self.nodes.items()}
         current = sorted(nid for nid, deg in in_deg.items() if deg == 0)
         layers: List[List[GateOp]] = []

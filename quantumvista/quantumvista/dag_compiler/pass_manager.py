@@ -1,12 +1,12 @@
-"""
-QuantumVista — Multi-Level Quantum Compiler PassManager (O0 / O1 / O2 / O3 四级工业编译管线)
-=============================================================================================
+"""Compiler pipeline with four optimisation levels.
 
-对标 GCC/LLVM 与 Qiskit `generate_preset_pass_manager(optimization_level=0..3)`：
-- Level 0 (O0): 仅做门展开 + 顺序平凡映射 (0->0, 1->1...) + 基础路由，无门融合与 DD
-- Level 1 (O1): 窥孔逆门消除 + SABRE 路由 + 原生门合成
-- Level 2 (O2): 噪声感知高保真子图布局 (Noise-Aware Layout) + SABRE 前瞻路由 + 2x2 矩阵融合合成
-- Level 3 (O3): O2 全套优化 + 多次随机种子 SABRE 择优 + 纳秒排程与 XY4 动力学解耦 + Virtual-Z AWG 脉冲下沉！
+  0  decompose, place logical qubit k on physical qubit k, route
+  1  + cancel neighbouring inverse gates, SABRE routing with lookahead, fuse one-qubit gates
+  2  + choose the initial placement by the error rates of the device
+  3  + try three lookahead settings and keep the best estimate; insert XY4 echo sequences in idle windows
+
+The result uses only RZ, SX, X and CX, and CX only between coupled qubits. `estimated_fidelity` is the product
+of (1 - error rate) over its gates and the final readout: a rough figure of merit, not a simulation.
 """
 
 from __future__ import annotations
@@ -19,13 +19,13 @@ from ..hardware.backends import VirtualQPU, get_backend
 from ..statevector import QuantumCircuit
 from .dag import CircuitDAG
 from .euler import fuse_and_lower_1q_runs
-from .sabre import sabre_route, select_noise_aware_layout
+from .sabre import estimate_fidelity, sabre_route, select_noise_aware_layout
 from .scheduling import schedule_and_lower_to_pulses
 
 
 @dataclass
 class CompilationArtifact:
-    """工业量子编译器完整产物包."""
+    """Everything one compilation produced."""
 
     backend_id: str
     optimization_level: int
@@ -60,7 +60,7 @@ class CompilationArtifact:
 
 
 class QuantumPassManager:
-    """可配置优化等级的工业级量子编译管线."""
+    """Compiles a circuit for one simulated device at a given optimisation level."""
 
     def __init__(
         self,
@@ -70,7 +70,7 @@ class QuantumPassManager:
     ) -> None:
         if optimization_level not in (0, 1, 2, 3):
             raise ValueError("optimization_level must be 0, 1, 2, or 3.")
-        self.backend = backend or get_backend("wukong_12q_grid")
+        self.backend = backend or get_backend()
         self.opt_level = optimization_level
         self.enable_dd = (optimization_level >= 3) if enable_dd is None else enable_dd
 
@@ -82,13 +82,13 @@ class QuantumPassManager:
         if self.opt_level >= 1:
             work = optimize_circuit(work)
 
-        # Pass: Initial Layout Selection
+        # Pass: initial layout.
         if self.opt_level >= 2:
             init_layout = select_noise_aware_layout(work, self.backend)
         else:
             init_layout = list(range(work.num_qubits))
 
-        # Pass: SABRE Routing (Level 3 tries multiple lookahead weights and picks highest fidelity!)
+        # Pass: routing. Level 3 tries several lookahead settings and keeps the best estimated fidelity.
         if self.opt_level == 0:
             route_res = sabre_route(work, self.backend, initial_layout=init_layout, lookahead_size=0, lookahead_weight=0.0)
         elif self.opt_level in (1, 2):
@@ -100,7 +100,7 @@ class QuantumPassManager:
             ]
             route_res = max(candidates, key=lambda r: (r.estimated_fidelity, -r.inserted_swaps))
 
-        # Pass: Post-routing cancellation & SU(2) Matrix Fusion -> Native {rz, sx, x, cx}
+        # Pass: cancel again after routing, then fuse one-qubit gates into the native set {rz, sx, x, cx}.
         routed_qc = route_res.routed_circuit
         if self.opt_level >= 1:
             routed_qc = optimize_circuit(routed_qc)
@@ -109,7 +109,7 @@ class QuantumPassManager:
         comp_dag = CircuitDAG.from_circuit(native_qc)
         comp_stats = comp_dag.stats()
 
-        # Pass: Physical Nanosecond Timeline Scheduling, XY4 DD & Virtual-Z Pulse Lowering
+        # Pass: schedule on a nanosecond time line and list the pulses.
         sched = schedule_and_lower_to_pulses(
             native_qc,
             self.backend,
@@ -122,7 +122,7 @@ class QuantumPassManager:
             initial_layout=route_res.initial_layout,
             final_layout=route_res.final_layout,
             inserted_swaps=route_res.inserted_swaps,
-            estimated_fidelity=route_res.estimated_fidelity,
+            estimated_fidelity=estimate_fidelity(native_qc, self.backend, route_res.final_layout),
             original_stats=orig_stats,
             compiled_stats=comp_stats,
             compiled_circuit=native_qc,

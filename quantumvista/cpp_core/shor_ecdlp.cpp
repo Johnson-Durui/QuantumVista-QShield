@@ -315,7 +315,7 @@ QV_API int32_t qv_shor_distribution(int32_t p, int32_t a, int32_t b, int32_t gx,
         if (s0 == s1) continue;
         std::fill(re.begin(), re.end(), 0.0);
         std::fill(im.begin(), im.end(), 0.0);
-        std::fill(row_used.begin(), row_used.end(), 0);
+        std::fill(row_used.begin(), row_used.end(), uint8_t{0});
         for (int32_t i = s0; i < s1; ++i) {
             const int32_t cell = cells[static_cast<size_t>(i)];
             re[static_cast<size_t>(cell)] = amp;

@@ -1,13 +1,10 @@
-"""
-QuantumVista - Statevector Simulator & Quantum Circuit Core (量子态矢模拟器与量子线路核心)
-==========================================================================================
+"""Circuits, and a small state-vector simulator in pure Python.
 
-采用无需构建完整 2^n x 2^n 矩阵的位运算蝴蝶更新法 (Bitwise Butterfly State Update)，
-以 O(2^n) 时间与空间复杂度精确演化任意量子门操作，零外部依赖即可在任何 Python 3.10+ 环境运行。
+The simulator updates amplitudes in place, two at a time, without building 2^n x 2^n matrices. It needs no
+compiled code and is meant for small circuits; `simulators.cpp_engine.run_statevector_cpp` is the fast one.
 
-物理约定 (Conventions):
-- 比特序遵循 OpenQASM 2.0 / Qiskit 小端序标准：q[0] 对应二进制最低有效位 (LSB, mask = 1 << 0)。
-- 例如 2 比特态 |q1 q0> = |10> 对应索引 k = 2 (q[1]=1, q[0]=0)。
+Qubit q is bit q of a basis index (little-endian, as in OpenQASM and Qiskit): for two qubits, index 2 = "10"
+means q[1] = 1 and q[0] = 0.
 """
 
 from __future__ import annotations
@@ -22,9 +19,12 @@ from typing import Dict, List, Optional, Sequence, Tuple
 INV_SQRT2 = 1.0 / math.sqrt(2.0)
 
 
+MAX_CIRCUIT_QUBITS = 2048  # the stabilizer engine's limit; every engine checks its own, lower limit
+
+
 @dataclass(frozen=True)
 class GateOp:
-    """表示量子线路中的单个量子门指令 (Single Gate Instruction)."""
+    """One gate: base name, target qubits, control qubits, parameters. `label` is the name for display."""
 
     name: str
     targets: Tuple[int, ...]
@@ -34,7 +34,7 @@ class GateOp:
 
 
 def gate_matrix_2x2(name: str, params: Sequence[float] = ()) -> Tuple[Tuple[complex, complex], Tuple[complex, complex]]:
-    """返回标准单比特量子门的 2x2 酉矩阵 U = [[u00, u01], [u10, u11]]."""
+    """Matrix ((u00, u01), (u10, u11)) of a one-qubit gate."""
     op = name.lower()
     if op == "id" or op == "i":
         return ((1.0 + 0j, 0j), (0j, 1.0 + 0j))
@@ -56,6 +56,8 @@ def gate_matrix_2x2(name: str, params: Sequence[float] = ()) -> Tuple[Tuple[comp
         return ((1.0 + 0j, 0j), (0j, cmath.exp(-1j * math.pi / 4.0)))
     if op == "sx":
         return ((0.5 + 0.5j, 0.5 - 0.5j), (0.5 - 0.5j, 0.5 + 0.5j))
+    if op == "sxdg":
+        return ((0.5 - 0.5j, 0.5 + 0.5j), (0.5 + 0.5j, 0.5 - 0.5j))
     if op == "rx":
         theta = float(params[0])
         c = math.cos(theta / 2.0)
@@ -72,6 +74,8 @@ def gate_matrix_2x2(name: str, params: Sequence[float] = ()) -> Tuple[Tuple[comp
     if op == "p" or op == "u1":
         lam = float(params[0])
         return ((1.0 + 0j, 0j), (0j, cmath.exp(1j * lam)))
+    if op == "u2":
+        return gate_matrix_2x2("u3", (math.pi / 2.0, float(params[0]), float(params[1])))
     if op == "u3" or op == "u":
         theta, phi, lam = float(params[0]), float(params[1]), float(params[2])
         c = math.cos(theta / 2.0)
@@ -84,14 +88,11 @@ def gate_matrix_2x2(name: str, params: Sequence[float] = ()) -> Tuple[Tuple[comp
 
 
 class QuantumCircuit:
-    """
-    声明式量子线路构建器 (Declarative Quantum Circuit Builder).
-    支持链式调用，例如: qc = QuantumCircuit(2).h(0).cx(0, 1)
-    """
+    """A list of gates on 1 to 24 qubits. Methods can be chained: QuantumCircuit(2).h(0).cx(0, 1)."""
 
     def __init__(self, num_qubits: int, name: str = "circuit") -> None:
-        if num_qubits < 1 or num_qubits > 24:
-            raise ValueError("num_qubits must be between 1 and 24 for statevector simulation.")
+        if not 1 <= num_qubits <= MAX_CIRCUIT_QUBITS:
+            raise ValueError(f"a circuit has 1 to {MAX_CIRCUIT_QUBITS} qubits (each engine has its own, lower limit)")
         self.num_qubits = num_qubits
         self.name = name
         self.ops: List[GateOp] = []
@@ -108,7 +109,7 @@ class QuantumCircuit:
             if q < 0 or q >= self.num_qubits:
                 raise ValueError(f"Qubit index {q} out of range [0, {self.num_qubits - 1}]")
 
-    # ---- 单比特基础门 ----
+    # ---- one qubit ----
     def id(self, q: int) -> "QuantumCircuit":
         self._validate_qubits(q)
         self.ops.append(GateOp("id", (q,)))
@@ -159,7 +160,7 @@ class QuantumCircuit:
         self.ops.append(GateOp("sx", (q,)))
         return self
 
-    # ---- 参数化旋转门 ----
+    # ---- one qubit with parameters ----
     def rx(self, theta: float, q: int) -> "QuantumCircuit":
         self._validate_qubits(q)
         self.ops.append(GateOp("rx", (q,), params=(float(theta),)))
@@ -180,12 +181,25 @@ class QuantumCircuit:
         self.ops.append(GateOp("p", (q,), params=(float(lam),)))
         return self
 
+    def u1(self, lam: float, q: int) -> "QuantumCircuit":
+        return self.p(lam, q)
+
+    def u2(self, phi: float, lam: float, q: int) -> "QuantumCircuit":
+        self._validate_qubits(q)
+        self.ops.append(GateOp("u2", (q,), params=(float(phi), float(lam))))
+        return self
+
     def u3(self, theta: float, phi: float, lam: float, q: int) -> "QuantumCircuit":
         self._validate_qubits(q)
         self.ops.append(GateOp("u3", (q,), params=(float(theta), float(phi), float(lam))))
         return self
 
-    # ---- 多比特纠缠门 ----
+    def sxdg(self, q: int) -> "QuantumCircuit":
+        self._validate_qubits(q)
+        self.ops.append(GateOp("sxdg", (q,)))
+        return self
+
+    # ---- two and three qubits ----
     def cx(self, control: int, target: int) -> "QuantumCircuit":
         self._validate_qubits(control, target)
         self.ops.append(GateOp("x", (target,), controls=(control,), label="cx"))
@@ -209,19 +223,73 @@ class QuantumCircuit:
         self.ops.append(GateOp("p", (target,), controls=(control,), params=(float(lam),), label="cp"))
         return self
 
+    def cu1(self, lam: float, control: int, target: int) -> "QuantumCircuit":
+        return self.cp(lam, control, target)
+
+    def ch(self, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("h", (target,), controls=(control,), label="ch"))
+        return self
+
+    def crx(self, theta: float, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("rx", (target,), controls=(control,), params=(float(theta),), label="crx"))
+        return self
+
+    def cry(self, theta: float, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("ry", (target,), controls=(control,), params=(float(theta),), label="cry"))
+        return self
+
+    def crz(self, theta: float, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("rz", (target,), controls=(control,), params=(float(theta),), label="crz"))
+        return self
+
+    def cu3(self, theta: float, phi: float, lam: float, control: int, target: int) -> "QuantumCircuit":
+        self._validate_qubits(control, target)
+        self.ops.append(GateOp("u3", (target,), controls=(control,),
+                               params=(float(theta), float(phi), float(lam)), label="cu3"))
+        return self
+
     def swap(self, q1: int, q2: int) -> "QuantumCircuit":
         self._validate_qubits(q1, q2)
         self.ops.append(GateOp("swap", (q1, q2), label="swap"))
         return self
 
+    def cswap(self, control: int, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(control, q1, q2)
+        self.ops.append(GateOp("swap", (q1, q2), controls=(control,), label="cswap"))
+        return self
+
+    def iswap(self, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(q1, q2)
+        self.ops.append(GateOp("iswap", (q1, q2), label="iswap"))
+        return self
+
+    def rzz(self, theta: float, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(q1, q2)
+        self.ops.append(GateOp("rzz", (q1, q2), params=(float(theta),), label="rzz"))
+        return self
+
+    def rxx(self, theta: float, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(q1, q2)
+        self.ops.append(GateOp("rxx", (q1, q2), params=(float(theta),), label="rxx"))
+        return self
+
+    def ryy(self, theta: float, q1: int, q2: int) -> "QuantumCircuit":
+        self._validate_qubits(q1, q2)
+        self.ops.append(GateOp("ryy", (q1, q2), params=(float(theta),), label="ryy"))
+        return self
+
     def ccx(self, c1: int, c2: int, target: int) -> "QuantumCircuit":
-        """Toffoli 门 (双控非门 CCNOT)."""
+        """Toffoli gate."""
         self._validate_qubits(c1, c2, target)
         self.ops.append(GateOp("x", (target,), controls=(c1, c2), label="ccx"))
         return self
 
     def depth(self) -> int:
-        """计算量子线路深度 (Critical Path Layer Depth)."""
+        """Number of layers when every gate runs as early as possible."""
         qubit_layer = [0] * self.num_qubits
         for op in self.ops:
             involved = list(op.controls) + list(op.targets)
@@ -240,13 +308,13 @@ class QuantumCircuit:
 
 @dataclass
 class SimulationResult:
-    """量子态矢模拟结果封装，支持概率分布、采样、布洛赫球坐标与可观测量期望值计算."""
+    """Final state of a run, with probabilities, samples, Bloch vectors and Pauli expectation values."""
 
     num_qubits: int
     statevector: List[complex]
 
     def probabilities(self) -> Dict[str, float]:
-        """返回每个计算基态 |q_{n-1}...q_1 q_0> 的测量概率."""
+        """Probability of every outcome; the key lists qubit n-1 first and qubit 0 last."""
         probs: Dict[str, float] = {}
         for idx, amp in enumerate(self.statevector):
             bitstr = format(idx, f"0{self.num_qubits}b")
@@ -254,7 +322,7 @@ class SimulationResult:
         return probs
 
     def sample(self, shots: int = 1024, seed: Optional[int] = None) -> Dict[str, int]:
-        """对量子末态执行蒙特卡洛测量采样 (Monte Carlo Measurement Sampling)."""
+        """Counts of `shots` simulated measurements of all qubits."""
         rng = random.Random(seed)
         weights = [a.real * a.real + a.imag * a.imag for a in self.statevector]
         population = list(range(len(self.statevector)))
@@ -266,14 +334,9 @@ class SimulationResult:
         return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True))
 
     def bloch_vector(self, qubit: int) -> Tuple[float, float, float, float]:
-        """
-        对除 qubit 以外的所有自由度求偏迹 (Partial Trace)，计算约化密度矩阵 rho^(q)，
-        返回 (x, y, z, purity):
-          x = 2 * Re(rho_01)
-          y = -2 * Im(rho_01)
-          z = rho_00 - rho_11
-          purity = Tr((rho^(q))^2) in [0.5, 1.0]
-        当该比特与其他比特处于最大纠缠态时，(x, y, z) -> (0, 0, 0) 且 purity -> 0.5！
+        """(x, y, z, purity) of one qubit after tracing out the others.
+
+        For a qubit that is maximally entangled with the rest the vector is zero and the purity 0.5.
         """
         mask = 1 << qubit
         rho00 = 0.0
@@ -293,10 +356,7 @@ class SimulationResult:
         return (x, y, z, purity)
 
     def expect_pauli(self, pauli_map: Dict[int, str]) -> float:
-        """
-        计算泡利张量积算符期望值 <psi | P | psi>，例如 {0: 'Z', 1: 'Z'} 表示 <Z_0 Z_1>。
-        用于 VQE 量子化学与 QAOA 组合优化能量评估。
-        """
+        """Expectation value of a product of Pauli matrices, e.g. {0: "Z", 1: "Z"} for <Z0 Z1>."""
         dim = len(self.statevector)
         total = 0.0 + 0.0j
         for idx in range(dim):
@@ -320,38 +380,59 @@ class SimulationResult:
                         phase *= -1.0
                 else:
                     raise ValueError(f"Invalid Pauli operator: {p_char}")
-            # 注意 P 作用在右矢 |idx> 上:
-            # X|0>=|1>, X|1>=|0>
-            # Y|0>=i|1>, Y|1>=-i|0>
-            # Z|0>=|0>, Z|1>=-|1>
             total += self.statevector[col_idx].conjugate() * (phase * amp)
         return total.real
 
 
 class StatevectorSimulator:
-    """高性能纯态量子态矢模拟器 (Pure-State Quantum Statevector Simulator)."""
+    """State-vector simulator in pure Python."""
 
     @staticmethod
     def apply_op(state: List[complex], op: GateOp) -> None:
-        """原地更新量子态矢 (In-place bitwise amplitude update)."""
+        """Update the state in place (pure Python, one gate)."""
         dim = len(state)
         ctrl_mask = 0
         for c in op.controls:
             ctrl_mask |= 1 << c
 
-        if op.name == "swap":
+        if op.name in ("swap", "iswap"):
             q1, q2 = op.targets
             m1, m2 = 1 << q1, 1 << q2
             for i in range(dim):
                 if (i & ctrl_mask) != ctrl_mask:
                     continue
-                b1 = 1 if (i & m1) else 0
-                b2 = 1 if (i & m2) else 0
-                if b1 == 0 and b2 == 1:
+                if not (i & m1) and (i & m2):
                     j = (i | m1) & ~m2
-                    state[i], state[j] = state[j], state[i]
+                    if op.name == "swap":
+                        state[i], state[j] = state[j], state[i]
+                    else:
+                        state[i], state[j] = 1j * state[j], 1j * state[i]
             return
 
+        if op.name in ("rzz", "rxx", "ryy"):
+            if op.controls:
+                raise ValueError(f"controlled {op.name} is not supported")
+            q1, q2 = op.targets
+            m1, m2 = 1 << q1, 1 << q2
+            theta = float(op.params[0])
+            c, s = math.cos(theta / 2.0), math.sin(theta / 2.0)
+            if op.name == "rzz":
+                for i in range(dim):
+                    same = bool(i & m1) == bool(i & m2)
+                    state[i] *= cmath.exp(-0.5j * theta) if same else cmath.exp(0.5j * theta)
+                return
+            for i in range(dim):
+                if i & m1:
+                    continue
+                j = i ^ (m1 | m2)
+                sign = -1.0 if (op.name == "ryy" and not (i & m2)) else 1.0
+                a, b = state[i], state[j]
+                state[i] = c * a - 1j * s * sign * b
+                state[j] = c * b - 1j * s * sign * a
+            return
+
+        if len(op.targets) != 1:
+            raise ValueError(f"gate {op.name} with targets {op.targets} is not supported")
         target = op.targets[0]
         t_mask = 1 << target
         (u00, u01), (u10, u11) = gate_matrix_2x2(op.name, op.params)
@@ -373,6 +454,8 @@ class StatevectorSimulator:
         circuit: QuantumCircuit,
         initial_state: Optional[Sequence[complex]] = None,
     ) -> SimulationResult:
+        if circuit.num_qubits > 24:
+            raise ValueError("the state-vector simulators take at most 24 qubits")
         dim = 1 << circuit.num_qubits
         if initial_state is not None:
             if len(initial_state) != dim:
@@ -389,6 +472,6 @@ class StatevectorSimulator:
 
 
 def state_fidelity(psi: Sequence[complex], phi: Sequence[complex]) -> float:
-    """计算两个纯态之间的量子保真度 F = |<psi | phi>|^2."""
+    """|<psi|phi>|^2."""
     overlap = sum(a.conjugate() * b for a, b in zip(psi, phi))
     return overlap.real * overlap.real + overlap.imag * overlap.imag

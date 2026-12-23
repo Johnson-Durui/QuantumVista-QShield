@@ -1,26 +1,13 @@
-// ============================================================================
-// QuantumVista Cloud v4.0 — C++20 uint64_t Bit-Packed Aaronson-Gottesman CHP
-//                           Stabilizer Tableau Engine (512–1024+ Qubits!)
-// ============================================================================
-// 将稳定子辛表 (2n 行 x n 列 X/Z 比特) 压缩打包至 uint64_t 字数组：
-//   - 单条 64 位 XOR/AND + 硬件 std::popcount 指令一次并行处理 64 颗量子比特！
-//   - 毫秒级模拟 512~1024 比特 GHZ 猫态、随机 Clifford 线路及多轮表面码伴随式提取！
-// ============================================================================
+// Stabilizer (Clifford) simulator after Aaronson and Gottesman (CHP), with the
+// tableau packed 64 qubits per machine word. Gates: H, S, S^dagger, X, Y, Z, CX,
+// CZ, SWAP and single-qubit Z measurements anywhere in the circuit. Up to 2048
+// qubits. Shots run independently (several threads with --openmp).
 
 #include <bit>
 #include <cstdint>
 #include <random>
 #include <vector>
-
-#if defined(_OPENMP)
-  #include <omp.h>
-#endif
-
-#if defined(_WIN32)
-  #define QV_API extern "C" __declspec(dllexport)
-#else
-  #define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -223,28 +210,39 @@ struct BitPackedTableau {
 
 }  // namespace
 
-// Batch execute a Clifford + Measurement circuit for `shots` shots across OpenMP threads!
-// `out_meas` shape: [shots * num_meas_ops]
+// Runs a Clifford + measurement circuit `shots` times. Measurement j of shot s lands in
+// out_meas[s * out_meas_cap + j]; out_meas holds shots * out_meas_cap bytes and out_meas_cap
+// must be at least the number of measurements in the circuit (returned in *out_num_meas).
 QV_API int32_t qv_stab_run_shots(
     int32_t num_qubits,
     const int32_t* op_codes,   // [num_ops]
     const int32_t* q0,         // [num_ops]
-    const int32_t* q1,         // [num_ops]
+    const int32_t* q1,         // [num_ops], -1 for one-qubit gates and measurements
     int32_t num_ops,
     int32_t shots,
     uint32_t seed,
-    uint8_t* out_meas,         // [shots * num_meas_ops]
+    uint8_t* out_meas,         // [shots * out_meas_cap]
+    int32_t out_meas_cap,
     int32_t* out_num_meas      // [1]
 ) {
-    if (!op_codes || !q0 || !q1 || !out_meas || !out_num_meas || num_qubits <= 0 || num_qubits > 2048 || shots <= 0) {
-        return -1;
+    if (!out_meas || !out_num_meas || num_qubits <= 0 || num_qubits > 2048 || shots <= 0 || num_ops < 0 ||
+        out_meas_cap < 0) {
+        return QV_ERR_ARG;
     }
+    if (num_ops > 0 && (!op_codes || !q0 || !q1)) return QV_ERR_ARG;
 
     int32_t n_meas = 0;
     for (int32_t k = 0; k < num_ops; ++k) {
-        if (op_codes[k] == S_MEASURE) ++n_meas;
+        const int32_t code = op_codes[k];
+        if (code < S_H || code > S_MEASURE) return QV_ERR_GATE;
+        if (!qv::in_range(q0[k], num_qubits)) return QV_ERR_QUBIT;
+        const bool two = (code == S_CX || code == S_CZ || code == S_SWAP);
+        if (two && (!qv::in_range(q1[k], num_qubits) || q1[k] == q0[k])) return QV_ERR_QUBIT;
+        if (!two && q1[k] != -1) return QV_ERR_QUBIT;
+        if (code == S_MEASURE) ++n_meas;
     }
     *out_num_meas = n_meas;
+    if (n_meas > out_meas_cap) return QV_ERR_ARG;
 
     // Optimization: if all measurements happen at the end (no mid-circuit measurement before gates),
     // evolve the tableau ONCE and copy it per shot!
@@ -272,7 +270,7 @@ QV_API int32_t qv_stab_run_shots(
         }
     }
 
-    #pragma omp parallel for schedule(static) if(shots >= 16)
+    QV_OMP(omp parallel for schedule(static) if(shots >= 16))
     for (int32_t s = 0; s < shots; ++s) {
         BitPackedTableau tab = base_tab;
         std::mt19937_64 rng(static_cast<uint64_t>(seed) + static_cast<uint64_t>(s) * 0x9E3779B97F4A7C15ULL);
@@ -289,7 +287,7 @@ QV_API int32_t qv_stab_run_shots(
                 case S_CZ:      tab.gate_h(q1[k]); tab.gate_cx(q0[k], q1[k]); tab.gate_h(q1[k]); break;
                 case S_SWAP:    tab.gate_cx(q0[k], q1[k]); tab.gate_cx(q1[k], q0[k]); tab.gate_cx(q0[k], q1[k]); break;
                 case S_MEASURE:
-                    out_meas[static_cast<size_t>(s) * static_cast<size_t>(n_meas) + static_cast<size_t>(m_idx)] =
+                    out_meas[static_cast<size_t>(s) * static_cast<size_t>(out_meas_cap) + static_cast<size_t>(m_idx)] =
                         static_cast<uint8_t>(tab.measure(q0[k], rng));
                     ++m_idx;
                     break;
@@ -297,5 +295,5 @@ QV_API int32_t qv_stab_run_shots(
             }
         }
     }
-    return 0;
+    return QV_OK;
 }

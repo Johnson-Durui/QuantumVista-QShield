@@ -1,13 +1,8 @@
-"""
-QuantumVista Cloud v4.1 — Depth-p Weighted Max-Cut & Graph-Coloring QAOA (C++20 AVX2 Accelerated)
-=================================================================================================
+"""Weighted Max-Cut with the quantum approximate optimisation algorithm (QAOA; Farhi, Goldstone and Gutmann, 2014).
 
-Combinatorial optimization on arbitrary weighted graphs using the Quantum Approximate Optimization
-Algorithm (Farhi, Goldstone, Gutmann 2014) backed by C++20 AVX2/OpenMP statevector evaluation:
-- Cost Hamiltonian: H_C = sum_{(u,v) in E} w_{uv} * 0.5 * (I - Z_u Z_v)
-- Exact ZZ phase-separator + RX transverse-field mixer across depths p = 1, 2, 3
-- Multi-restart coordinate + Nelder-Mead simplex parameter search (zero SciPy dependency!)
-- Compares exact approximation ratio r = <C>/C_max across depth p=1..3 vs random & brute-force OPT.
+The circuit runs on the state-vector engine, so the expected cut is exact (no sampling noise). Its angles
+are found by a derivative-free pattern search from several starting points. The optimum itself comes from
+trying all 2^n cuts: this is a study of QAOA on small graphs, not a way to solve Max-Cut faster.
 """
 
 from __future__ import annotations
@@ -18,8 +13,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from ..simulators.cpp_engine import is_cpp_core_available, run_statevector_cpp
-from ..statevector import GateOp, QuantumCircuit, StatevectorSimulator
+from ..simulators.cpp_engine import run_statevector_cpp
+from ..statevector import QuantumCircuit
 
 DEFAULT_WEIGHTED_GRAPH_8Q: List[Tuple[int, int, float]] = [
     (0, 1, 1.5), (1, 2, 1.2), (2, 3, 1.8), (3, 4, 1.0),
@@ -29,7 +24,7 @@ DEFAULT_WEIGHTED_GRAPH_8Q: List[Tuple[int, int, float]] = [
 
 
 def _cut_values_vector(num_nodes: int, edges: Sequence[Tuple[int, int, float]]) -> np.ndarray:
-    """Vectorized exact Max-Cut objective value for all 2^n bitstrings."""
+    """Weight of the cut for every one of the 2^n bit strings (bit q = side of vertex q)."""
     dim = 1 << num_nodes
     idx = np.arange(dim, dtype=np.int64)
     vals = np.zeros(dim, dtype=np.float64)
@@ -47,27 +42,20 @@ def _qaoa_expectation(
     gammas: Sequence[float],
     betas: Sequence[float],
 ) -> Tuple[float, np.ndarray]:
-    """Evaluate exact QAOA expected cut <C> and probability vector via C++20 AVX2 engine."""
+    """Expected cut and outcome probabilities of the QAOA circuit."""
     qc = QuantumCircuit(num_nodes, name="qaoa_maxcut")
     for q in range(num_nodes):
         qc.h(q)
     for gamma, beta in zip(gammas, betas):
         for u, v, w in edges:
-            # exp(-i * gamma * w * (-0.5 * Z_u Z_v)) = RZZ(-gamma * w) -> CNOT, RZ(-gamma*w), CNOT
-            # Note: using native C++20 RZZ(theta) directly if available, else cx-rz-cx!
-            theta = float(gamma) * float(w)
-            qc.cx(u, v)
-            qc.rz(theta, v)
-            qc.cx(u, v)
+            # C = sum w (1 - Z_u Z_v) / 2 and exp(+i gamma C) = RZZ(gamma w) up to a global phase; the sign of
+            # gamma is a convention that the angle search absorbs.
+            qc.rzz(float(gamma) * float(w), u, v)
         for q in range(num_nodes):
             qc.rx(2.0 * float(beta), q)
 
-    if is_cpp_core_available():
-        res = run_statevector_cpp(qc, shots=0)
-        probs = res["re"] * res["re"] + res["im"] * res["im"]
-    else:
-        sv = np.asarray(StatevectorSimulator().run(qc).statevector)
-        probs = np.abs(sv) ** 2
+    res = run_statevector_cpp(qc)
+    probs = res["re"] ** 2 + res["im"] ** 2
     return float(np.dot(probs, cut_vals)), probs
 
 
@@ -77,7 +65,7 @@ def _coordinate_pattern_search(
     step_init: float = 0.25,
     max_evals: int = 80,
 ) -> Tuple[np.ndarray, float]:
-    """Derivative-free pattern search optimizer (fast, deterministic, zero SciPy dependency)."""
+    """Maximise by trying a step in each direction and shrinking the step when nothing improves."""
     x = x0.astype(np.float64).copy()
     best_f = float(objective_fn(x))
     step = step_init
@@ -111,18 +99,31 @@ def solve_weighted_maxcut_qaoa(
     seed: int = 2026,
 ) -> Dict[str, Any]:
     """
-    Solve Weighted Max-Cut using depth-p QAOA (p = 1..3) with warm-start layer extension
-    (Zhou et al. PRX 2020 INTERP heuristic) accelerated by C++20 AVX2 Statevector!
+    QAOA for depths p = 1..5 on a graph of 2 to 14 vertices; `edges` = [(u, v, weight >= 0), ...].
+
+    Deeper circuits also start from the angles found for the depth before, stretched to the new depth
+    (the INTERP rule of Zhou et al., PRX 10, 021067, 2020). Without `edges` a fixed example graph is used.
     """
     t0 = time.perf_counter()
-    n = max(3, min(14, int(num_nodes)))
+    n = int(num_nodes)
+    if not 2 <= n <= 14:
+        raise ValueError("num_nodes must be 2 to 14")
+    if not depths or any(not 1 <= int(p) <= 5 for p in depths):
+        raise ValueError("depths must be between 1 and 5")
     if edges is not None:
-        edge_list = list(edges)
+        edge_list = [(int(u), int(v), float(w)) for u, v, w in edges]
+        if not edge_list:
+            raise ValueError("the graph has no edges")
+        for u, v, w in edge_list:
+            if not (0 <= u < n and 0 <= v < n and u != v):
+                raise ValueError(f"edge ({u}, {v}) needs two different vertices from 0 to {n - 1}")
+            if not (math.isfinite(w) and w >= 0.0):
+                raise ValueError(f"edge ({u}, {v}) needs a finite weight >= 0")
     elif n == 8:
         edge_list = list(DEFAULT_WEIGHTED_GRAPH_8Q)
     else:
-        # Deterministic weighted ring + cross-chord graph for arbitrary n in [3, 14]
-        edge_list = [(i, (i + 1) % n, round(1.0 + 0.15 * ((i * 3) % 5), 2)) for i in range(n)]
+        # Example graph: a weighted ring with chords across it.
+        edge_list = [(i, (i + 1) % n, round(1.0 + 0.15 * ((i * 3) % 5), 2)) for i in range(n if n > 2 else 1)]
         half = n // 2
         for i in range(half):
             j = (i + half) % n
@@ -130,6 +131,8 @@ def solve_weighted_maxcut_qaoa(
                 edge_list.append((i, j, round(1.4 + 0.2 * (i % 3), 2)))
     cut_vals = _cut_values_vector(n, edge_list)
     exact_max_cut = float(np.max(cut_vals))
+    if exact_max_cut <= 0.0:
+        raise ValueError("every cut has weight 0, so there is nothing to optimise")
     random_expected_cut = float(np.mean(cut_vals))
     opt_mask = np.abs(cut_vals - exact_max_cut) < 1e-9
     opt_bitstrings = [format(int(i), f"0{n}b") for i in np.where(opt_mask)[0][:4]]
@@ -140,14 +143,13 @@ def solve_weighted_maxcut_qaoa(
     prev_betas: List[float] = []
 
     for p in depths:
-        p_int = max(1, min(5, int(p)))
-        # Multi-start seeds + warm-start INTERP from depth p-1
+        p_int = int(p)
         candidates: List[np.ndarray] = []
         if prev_gammas:
             g_interp = np.interp(np.linspace(0, 1, p_int), np.linspace(0, 1, len(prev_gammas)), prev_gammas)
             b_interp = np.interp(np.linspace(0, 1, p_int), np.linspace(0, 1, len(prev_betas)), prev_betas)
             candidates.append(np.concatenate([g_interp, b_interp]))
-        # Linear adiabatic ramp initialization (classic QAOA sweet spot)
+        # A linear ramp (gamma rising, beta falling), as in annealing.
         ramp_g = np.linspace(0.22, 0.65, p_int)
         ramp_b = np.linspace(0.45, 0.18, p_int)
         candidates.append(np.concatenate([ramp_g, ramp_b]))
@@ -177,27 +179,28 @@ def solve_weighted_maxcut_qaoa(
         depth_results.append(
             {
                 "depth_p": p_int,
-                "expected_cut": round(exp_cut, 4),
-                "approximation_ratio": round(exp_cut / max(1e-9, exact_max_cut), 4),
-                "optimal_solution_prob": round(opt_hit_prob, 4),
+                "expected_cut": exp_cut,
+                "approximation_ratio": exp_cut / exact_max_cut,
+                "optimal_solution_prob": opt_hit_prob,
                 "most_probable_bitstring": format(top_idx, f"0{n}b"),
-                "most_probable_cut": round(float(cut_vals[top_idx]), 4),
-                "gammas": [round(g, 4) for g in prev_gammas],
-                "betas": [round(b, 4) for b in prev_betas],
+                "most_probable_cut": float(cut_vals[top_idx]),
+                "gammas": list(prev_gammas),
+                "betas": list(prev_betas),
             }
         )
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return {
-        "problem": f"Weighted Max-Cut ({n} vertices, {len(edge_list)} edges)",
+        "problem": f"weighted Max-Cut, {n} vertices, {len(edge_list)} edges",
         "num_nodes": n,
         "num_edges": len(edge_list),
-        "exact_max_cut": round(exact_max_cut, 4),
-        "random_guessing_ratio": round(random_expected_cut / max(1e-9, exact_max_cut), 4),
-        "goemans_williamson_worst_case_bound": 0.8786,
-        "exact_optimal_bitstrings": opt_bitstrings,
-        "depth_scaling": depth_results,
+        "edges": [[u, v, w] for u, v, w in edge_list],
+        "exact_max_cut": exact_max_cut,
+        "num_optimal_cuts": int(np.sum(opt_mask)),
+        "optimal_bitstrings": opt_bitstrings,  # at most four of them
+        "random_cut_ratio": random_expected_cut / exact_max_cut,
+        "depth_results": depth_results,
         "best_approximation_ratio": max(r["approximation_ratio"] for r in depth_results),
-        "engine": "cpp20_avx2_openmp" if is_cpp_core_available() else "python_sv",
-        "elapsed_ms": round(elapsed_ms, 2),
+        "engine": "native_statevector",
+        "elapsed_ms": round(elapsed_ms, 3),
     }

@@ -1,0 +1,6 @@
+# Independent tools that run_reference.py compares QuantumVista with (exact versions, so the table can be reproduced).
+numpy==2.5.5
+qiskit==2.6.3
+stim==1.16.0
+pymatching==2.4.0
+ldpc==2.4.1

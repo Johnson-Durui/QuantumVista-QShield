@@ -1,11 +1,12 @@
-"""
-QuantumVista — Multi-Vendor Virtual QPU Fleet & Calibration Profiles (虚拟量子芯片硬件抽象层)
-=============================================================================================
+"""Simulated target devices for the compiler and the noisy simulator.
 
-模拟工业级量子云平台后端管理，内置三款代表性物理架构的 10~12 比特虚拟量子处理器 (vQPU)：
-1. wukong_12q_grid     : 3x4 二维网格超导芯片（对标本源悟空 / 祖冲之号二维阵列，含真实非均匀边缘缺陷比特）
-2. heron_12q_heavyhex  : 12比特低串扰重六角桥接超导芯片（对标 IBM Heron 架构）
-3. aria_10q_iontrap    : 10比特全连接离子阱量子处理器（对标 IonQ Aria，零路由开销但门时长较长）
+Three made-up devices with a coupling map, gate times and error rates. The numbers are typical orders of
+magnitude for the kind of device; none of them was measured on, or copied from, a real machine.
+
+  grid-12          3 x 4 square grid; the corner qubits 0 and 11 are worse than the rest on purpose, so
+                   that a layout pass that looks at error rates has something to avoid
+  heavy-hex-12     sparse heavy-hexagon map with lower error rates
+  all-to-all-10    every pair coupled, slow gates, long coherence (as in an ion trap)
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 @dataclass
 class QubitCalib:
-    """单颗物理量子比特的实测标定参数."""
+    """Parameters of one simulated qubit."""
 
     qubit_id: int
     freq_ghz: float
@@ -26,12 +27,12 @@ class QubitCalib:
     t1_us: float
     t2_us: float
     error_1q: float
-    readout_e01: float       # P(测得1 | 真实0)
-    readout_e10: float       # P(测得0 | 真实1)
+    readout_e01: float       # P(read 1 | prepared 0)
+    readout_e10: float       # P(read 0 | prepared 1)
     gate_1q_ns: float
     pi_pulse_amp: float
-    x_pos: float             # 芯片版图归一化坐标 X in [0, 1]
-    y_pos: float             # 芯片版图归一化坐标 Y in [0, 1]
+    x_pos: float             # drawing position, 0 to 1
+    y_pos: float             # drawing position, 0 to 1
 
     @property
     def readout_error_avg(self) -> float:
@@ -40,7 +41,7 @@ class QubitCalib:
 
 @dataclass
 class CouplerCalib:
-    """连接两颗相邻物理比特的可调耦合器 (Tunable Coupler / Bus Resonator) 标定参数."""
+    """Parameters of the coupling between two qubits."""
 
     u: int
     v: int
@@ -50,7 +51,7 @@ class CouplerCalib:
 
 
 class VirtualQPU:
-    """虚拟量子处理器硬件抽象对象 (Hardware Abstraction Layer Backend)."""
+    """A simulated device: coupling map, gate times, error rates."""
 
     def __init__(
         self,
@@ -122,9 +123,22 @@ class VirtualQPU:
             "avg_readout_error": round(avg_ro_err, 5),
         }
 
+    def noise_parameters(self) -> Dict[str, float]:
+        """Average error rates and times of the device, as arguments of `run_density_matrix_cpp`."""
+        n, c = self.num_qubits, max(1, len(self.couplers))
+        return {
+            "p_depol_1q": sum(q.error_1q for q in self.qubits) / n,
+            "p_depol_2q": sum(k.error_2q for k in self.couplers) / c,
+            "t1_us": sum(q.t1_us for q in self.qubits) / n,
+            "t2_us": sum(q.t2_us for q in self.qubits) / n,
+            "gate_1q_ns": sum(q.gate_1q_ns for q in self.qubits) / n,
+            "gate_2q_ns": sum(k.gate_2q_ns for k in self.couplers) / c,
+        }
+
     def to_dict(self) -> Dict[str, object]:
         return {
             "backend_id": self.backend_id,
+            "simulated": True,
             "title": self.title,
             "modality": self.modality,
             "num_qubits": self.num_qubits,
@@ -136,10 +150,8 @@ class VirtualQPU:
         }
 
 
-def _build_wukong_12q_grid() -> VirtualQPU:
-    """构建 3x4 二维超导晶格芯片（特意在角落 Q0、Q11 设置较低 T2 与较高耦合误差，以检验噪声感知布局编译器！）."""
+def _build_grid_12() -> VirtualQPU:
     qubits: List[QubitCalib] = []
-    # 3 行 x 4 列
     degraded = {0, 11}
     for idx in range(12):
         r, c = divmod(idx, 4)
@@ -189,18 +201,17 @@ def _build_wukong_12q_grid() -> VirtualQPU:
         )
 
     return VirtualQPU(
-        backend_id="wukong_12q_grid",
-        title="Wukong-12Q 二维超导网格芯片",
-        modality="Superconducting Transmon (2D Lattice)",
+        backend_id="grid-12",
+        title="grid-12 (simulated)",
+        modality="superconducting, square grid (simulated)",
         native_gates=("rz", "sx", "x", "cx"),
         qubits=qubits,
         couplers=couplers,
-        description="3×4 二维超导比特阵列，中心区域 (Q1~Q10) 具有 >99.2% 双比特门保真度，边缘 (Q0, Q11) 模拟热缺陷比特。",
+        description="3 x 4 grid. Two-qubit gate error 0.65 % to 1.0 %, 3.2 % next to the two bad corner qubits 0 and 11.",
     )
 
 
-def _build_heron_12q_heavyhex() -> VirtualQPU:
-    """构建 12 比特稀疏重六角桥接超导芯片（抑制频率碰撞串扰，平均保真度极高，但连通度稀疏）."""
+def _build_heavy_hex_12() -> VirtualQPU:
     coords = [
         (0.12, 0.20), (0.36, 0.20), (0.60, 0.20), (0.84, 0.20),
         (0.12, 0.50),               (0.60, 0.50),
@@ -243,18 +254,17 @@ def _build_heron_12q_heavyhex() -> VirtualQPU:
         for u, v in edges
     ]
     return VirtualQPU(
-        backend_id="heron_12q_heavyhex",
-        title="Heron-12Q 低串扰重六角超导芯片",
-        modality="Superconducting Tunable-Coupler Heavy-Hex",
+        backend_id="heavy-hex-12",
+        title="heavy-hex-12 (simulated)",
+        modality="superconducting, heavy hexagon (simulated)",
         native_gates=("rz", "sx", "x", "cx"),
         qubits=qubits,
         couplers=couplers,
-        description="采用重六角低频谱拥挤拓扑与可调耦合器，双比特门错误率低至 ~0.4%，适合深度纠错与 SABRE 路由测试。",
+        description="Sparse map, each qubit coupled to two or three others. Two-qubit gate error 0.38 % to 0.50 %.",
     )
 
 
-def _build_aria_10q_iontrap() -> VirtualQPU:
-    """构建 10 比特全连接激光囚禁离子阱芯片."""
+def _build_all_to_all_10() -> VirtualQPU:
     qubits = []
     for i in range(10):
         ang = -math.pi / 2 + 2 * math.pi * i / 10.0
@@ -262,7 +272,7 @@ def _build_aria_10q_iontrap() -> VirtualQPU:
             QubitCalib(
                 qubit_id=i,
                 freq_ghz=12.6428,
-                anharmonicity_mhz=-9999.0,  # 超精细能级天然二能级原子，无高能级泄漏
+                anharmonicity_mhz=-9999.0,  # stands for "no third level nearby"
                 t1_us=10_000_000.0,
                 t2_us=1_000_000.0,
                 error_1q=0.00015,
@@ -280,24 +290,23 @@ def _build_aria_10q_iontrap() -> VirtualQPU:
         for j in range(i + 1, 10)
     ]
     return VirtualQPU(
-        backend_id="aria_10q_iontrap",
-        title="Aria-10Q 全连接离子阱处理器",
-        modality="171Yb+ Trapped-Ion All-to-All",
+        backend_id="all-to-all-10",
+        title="all-to-all-10 (simulated)",
+        modality="trapped ions, all pairs coupled (simulated)",
         native_gates=("rz", "sx", "x", "cx"),
         qubits=qubits,
         couplers=couplers,
-        description="声子集体振动模全连接耦合，任意两比特直接纠缠（零 SWAP 开销），相干时间长达秒级。",
+        description="Every pair of qubits is coupled, so no SWAP gates are needed. Two-qubit gate error 0.45 %, 8.5 us per gate.",
     )
 
 
 BACKEND_FLEET: Dict[str, VirtualQPU] = {
-    "wukong_12q_grid": _build_wukong_12q_grid(),
-    "heron_12q_heavyhex": _build_heron_12q_heavyhex(),
-    "aria_10q_iontrap": _build_aria_10q_iontrap(),
+    b.backend_id: b for b in (_build_grid_12(), _build_heavy_hex_12(), _build_all_to_all_10())
 }
+DEFAULT_BACKEND = "grid-12"
 
 
-def get_backend(backend_id: str = "wukong_12q_grid") -> VirtualQPU:
+def get_backend(backend_id: str = DEFAULT_BACKEND) -> VirtualQPU:
     if backend_id not in BACKEND_FLEET:
-        raise KeyError(f"Unknown backend_id '{backend_id}'. Available: {list(BACKEND_FLEET.keys())}")
+        raise KeyError(f"unknown device {backend_id!r}; choose one of {', '.join(BACKEND_FLEET)}")
     return BACKEND_FLEET[backend_id]

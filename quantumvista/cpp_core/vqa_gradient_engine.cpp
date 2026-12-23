@@ -1,22 +1,22 @@
-// QuantumVista Cloud v4.5 — C++20 OpenMP Parallel Parameter-Shift VQA Gradient & Adam Optimizer
-// Evaluates exact multi-term Pauli Hamiltonians H = sum_k c_k P_k on hardware-efficient ansatze
-// (RY-RZ-CZ brickwork layers) and computes ALL 2*M analytic parameter-shift circuits in parallel
-// across all OpenMP CPU threads in a single native call!
+// Variational quantum eigensolver (VQE) on an exact state vector.
+//
+// Ansatz ("hardware-efficient"): num_layers layers of RY on every qubit
+// (and RZ when use_rz), then CZ on the pairs (0,1), (2,3), ... and
+// (1,2), (3,4), ... of an open line; at the end one more layer of RY.
+// Parameters: num_layers * (use_rz ? 2n : n) + n, in the order of the gates.
+//
+// Energy: <psi|H|psi> for H = sum_k c_k P_k, evaluated term by term without
+// sampling. Gradient: the parameter-shift rule, exact for these gates:
+// dE/dt = (E(t + pi/2) - E(t - pi/2)) / 2. Optimiser: Adam.
+//
+// The result is a variational upper bound; how close it comes to the ground
+// energy depends on the ansatz, the start and the number of steps.
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
-#if defined(_WIN32)
-#define QV_API extern "C" __declspec(dllexport)
-#else
-#define QV_API extern "C" __attribute__((visibility("default")))
-#endif
+#include "qv_common.h"
 
 namespace {
 
@@ -73,7 +73,7 @@ inline void apply_cz_soa(std::vector<double>& re, std::vector<double>& im, int n
     }
 }
 
-// Compute exact <psi|P|psi> for a single Pauli string encoded as pauli_codes[0..n-1] (0=I, 1=X, 2=Y, 3=Z)
+// <psi|P|psi> for one Pauli string, p_codes[q] = 0 I, 1 X, 2 Y, 3 Z.
 inline double eval_single_pauli(
     const std::vector<double>& re,
     const std::vector<double>& im,
@@ -97,16 +97,11 @@ inline double eval_single_pauli(
     }
 
     const size_t dim = size_t{1} << n;
-    // Phase of i^{n_y} * (-1)^{popcount(i & z_mask)}
-    // Notice P|j> = i^{n_y} * (-1)^{popcount(j & z_mask)} |j ^ x_mask>
-    // Wait: for Hermitian P = tensor of {I,X,Y,Z}, Y|0> = +i|1>, Y|1> = -i|0>
-    // Let j_bits = popcount(j & z_mask): each Y on bit=0 gives +i, on bit=1 gives -i = +i*(-1).
-    // So P|j> = (i)^{n_y} * (-1)^{popcount(j & z_mask)} |j ^ x_mask>!
+    // P|j> = i^{n_y} (-1)^{popcount(j & z_mask)} |j ^ x_mask>, because Y|0> = i|1> and Y|1> = -i|0>.
     double sum_re = 0.0;
     double sum_im = 0.0;
     for (size_t j = 0; j < dim; ++j) {
         size_t i = j ^ x_mask;
-        // Count parity of (j & z_mask)
         size_t v = j & z_mask;
         int par = 0;
         while (v) { v &= (v - 1); par ^= 1; }
@@ -118,7 +113,7 @@ inline double eval_single_pauli(
         sum_im += sgn * ci;
     }
 
-    // Multiply (sum_re + i * sum_im) by i^{n_y} and take real part!
+    // Real part of i^{n_y} (sum_re + i sum_im).
     int mod4 = n_y & 3;
     if (mod4 == 0) return sum_re;
     if (mod4 == 1) return -sum_im;
@@ -126,10 +121,7 @@ inline double eval_single_pauli(
     return sum_im;
 }
 
-// Evaluate Hardware-Efficient Ansatz energy <psi(theta)|H|psi(theta)>
-// Parameter layout: num_layers layers, each layer has n RY params (+ n RZ params if use_rz=1),
-// followed by ring CZ entanglement, plus a final RY layer of size n!
-// Total params M = num_layers * (use_rz ? 2*n : n) + n.
+// Energy of the ansatz described at the top of the file.
 inline double eval_hea_energy(
     int n,
     int num_layers,
@@ -156,7 +148,6 @@ inline double eval_hea_energy(
                 apply_rz_soa(re, im, n, q, params[p_idx++]);
             }
         }
-        // Brickwork CZ entanglement
         for (int q = 0; q + 1 < n; q += 2) apply_cz_soa(re, im, n, q, q + 1);
         for (int q = 1; q + 1 < n; q += 2) apply_cz_soa(re, im, n, q, q + 1);
     }
@@ -171,9 +162,22 @@ inline double eval_hea_energy(
     return energy;
 }
 
-} // namespace
+bool vqa_args_ok(int32_t num_qubits, int32_t num_layers, int32_t use_rz, const double* params, int32_t num_terms,
+                 const double* coeffs, const uint8_t* pauli_terms) {
+    if (!params || !coeffs || !pauli_terms || num_qubits < 1 || num_qubits > 14 || num_layers < 1 || num_layers > 64 ||
+        num_terms < 1 || num_terms > 100000 || (use_rz != 0 && use_rz != 1)) {
+        return false;
+    }
+    const int n_params = num_layers * (use_rz ? 2 * num_qubits : num_qubits) + num_qubits;
+    for (int i = 0; i < n_params; ++i) if (!qv::finite(params[i])) return false;
+    for (int i = 0; i < num_terms; ++i) if (!qv::finite(coeffs[i])) return false;
+    for (size_t i = 0; i < static_cast<size_t>(num_terms) * num_qubits; ++i) if (pauli_terms[i] > 3) return false;
+    return true;
+}
 
-// 1. Evaluate HEA energy + ALL M exact analytic parameter-shift gradients in parallel via OpenMP!
+}  // namespace
+
+// Energy and all parameter-shift derivatives (two energies per parameter).
 QV_API int32_t qv_vqa_energy_and_grad(
     int32_t num_qubits,
     int32_t num_layers,
@@ -185,21 +189,22 @@ QV_API int32_t qv_vqa_energy_and_grad(
     double* out_energy,
     double* out_grad
 ) {
-    if (num_qubits <= 0 || num_qubits > 14 || num_layers <= 0 || num_terms <= 0) return -1;
+    if (!vqa_args_ok(num_qubits, num_layers, use_rz, params, num_terms, coeffs, pauli_terms) || !out_energy) {
+        return QV_ERR_ARG;
+    }
     const int n_params = num_layers * (use_rz ? 2 * num_qubits : num_qubits) + num_qubits;
 
-    // Base energy
     std::vector<double> base_re, base_im;
     double e0 = eval_hea_energy(num_qubits, num_layers, use_rz, params, num_terms, coeffs, pauli_terms, base_re, base_im);
-    if (out_energy) *out_energy = e0;
+    *out_energy = e0;
 
-    if (out_grad) {
-        #pragma omp parallel
+    if (out_grad) {  // may be null: energy only
+        QV_OMP(omp parallel)
         {
             std::vector<double> local_p(params, params + n_params);
             std::vector<double> re, im;
 
-            #pragma omp for schedule(static)
+            QV_OMP(omp for schedule(static))
             for (int j = 0; j < n_params; ++j) {
                 double orig = local_p[j];
                 local_p[j] = orig + HALF_PI;
@@ -211,10 +216,11 @@ QV_API int32_t qv_vqa_energy_and_grad(
             }
         }
     }
-    return 0;
+    return qv::finite(e0) ? QV_OK : QV_ERR_NUMERIC;
 }
 
-// 2. Full OpenMP-Accelerated VQE Optimizer (Exact Parameter-Shift + Adam) inside C++20!
+// Adam descent from inout_params, which on return hold the parameters of the lowest energy seen.
+// out_energy_history[i] is the energy before step i.
 QV_API int32_t qv_vqa_optimize_vqe_adam(
     int32_t num_qubits,
     int32_t num_layers,
@@ -228,7 +234,11 @@ QV_API int32_t qv_vqa_optimize_vqe_adam(
     double* out_energy_history,
     double* out_best_energy
 ) {
-    if (num_qubits <= 0 || num_qubits > 14 || num_layers <= 0 || num_terms <= 0 || max_iters <= 0) return -1;
+    if (!vqa_args_ok(num_qubits, num_layers, use_rz, inout_params, num_terms, coeffs, pauli_terms) ||
+        !out_energy_history || !out_best_energy || max_iters < 1 || max_iters > 100000 ||
+        !qv::prob_ok(learning_rate, 0.0, 10.0) || learning_rate <= 0.0) {
+        return QV_ERR_ARG;
+    }
     const int n_params = num_layers * (use_rz ? 2 * num_qubits : num_qubits) + num_qubits;
 
     std::vector<double> grad(n_params, 0.0);
@@ -242,8 +252,10 @@ QV_API int32_t qv_vqa_optimize_vqe_adam(
 
     for (int it = 0; it < max_iters; ++it) {
         double e_cur = 0.0;
-        qv_vqa_energy_and_grad(num_qubits, num_layers, use_rz, inout_params, num_terms, coeffs, pauli_terms, &e_cur, grad.data());
-        if (out_energy_history) out_energy_history[it] = e_cur;
+        const int32_t rc = qv_vqa_energy_and_grad(num_qubits, num_layers, use_rz, inout_params, num_terms, coeffs,
+                                                  pauli_terms, &e_cur, grad.data());
+        if (rc != QV_OK) return rc;
+        out_energy_history[it] = e_cur;
         if (e_cur < best_e) {
             best_e = e_cur;
             best_p.assign(inout_params, inout_params + n_params);
@@ -260,7 +272,7 @@ QV_API int32_t qv_vqa_optimize_vqe_adam(
         }
     }
 
-    // Final evaluation at best_p
+    // The parameters after the last step have not been evaluated yet.
     std::vector<double> re, im;
     double e_end = eval_hea_energy(num_qubits, num_layers, use_rz, inout_params, num_terms, coeffs, pauli_terms, re, im);
     if (e_end < best_e) {
@@ -268,6 +280,6 @@ QV_API int32_t qv_vqa_optimize_vqe_adam(
     } else {
         for (int j = 0; j < n_params; ++j) inout_params[j] = best_p[j];
     }
-    if (out_best_energy) *out_best_energy = best_e;
-    return 0;
+    *out_best_energy = best_e;
+    return QV_OK;
 }

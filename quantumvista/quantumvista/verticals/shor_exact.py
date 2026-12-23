@@ -1,16 +1,10 @@
-"""
-QuantumVista Cloud v4.8 — Exact Shor's Order-Finding & Continued-Fraction Factoring Engine
-==========================================================================================
-Executes the genuine full-statevector Quantum Order-Finding algorithm (Shor 1994):
-  1. Initializes |0>^{otimes t} |1> across t counting qubits + w work qubits
-     (12Q for N=15: t=8, w=4; 15Q for N=21: t=10, w=5 — exact 32,768-amplitude evolution!)
-  2. Applies H^{otimes t} to the phase register and exact controlled modular exponentiation
-     U_a^{2^k} |x>|y> = |x>|a^{2^k} * y mod N> across all t control qubits
-  3. Applies the exact Inverse Quantum Fourier Transform (IQFT^dag) on the t-qubit phase register
-  4. Extracts the exact phase interference probability spectrum P(s), runs Continued-Fraction
-     Expansion (`Fraction(s, 2^t).limit_denominator(N)`) on the dominant interference peaks
-     to recover exact multiplicative order r = ord_N(a), and computes gcd(a^{r/2} +/- 1, N)
-     to factor N = p * q deterministically!
+"""Shor's order finding for small N, on an exact state vector.
+
+The state after modular exponentiation, sum_x |x>|a^x mod N> / sqrt(2^t), is
+written down directly; the inverse quantum Fourier transform of the counting
+register is an FFT. So the outcome probabilities are exact, but no gate-level
+circuit is built and none is costed. Everything after the measurement (continued
+fractions, checking the order, the gcd) is the usual classical post-processing.
 """
 
 from __future__ import annotations
@@ -18,129 +12,82 @@ from __future__ import annotations
 import math
 import time
 from fractions import Fraction
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+__all__ = ["order_finding_distribution", "factors_from_outcome", "run_exact_shor_factorization"]
 
-def run_exact_shor_factorization(
-    n_target: int = 15,
-    base_a: int = 7,
-    counting_qubits: int | None = None,
-) -> Dict[str, Any]:
-    """Execute exact statevector Shor Quantum Order-Finding + Continued-Fraction factoring for N."""
-    t0 = time.perf_counter()
-    if n_target < 6 or n_target > 35 or n_target % 2 == 0:
-        raise ValueError("n_target must be an odd composite integer in [9, 35] (e.g., 15, 21, 33, 35).")
-    if math.gcd(base_a, n_target) != 1 or base_a <= 1 or base_a >= n_target:
-        raise ValueError(f"base_a={base_a} must be coprime to N={n_target} with 1 < a < N.")
 
-    w_qubits = int(math.ceil(math.log2(n_target + 1)))
-    t_qubits = int(counting_qubits) if counting_qubits is not None else min(10, 2 * w_qubits)
-    t_dim = 1 << t_qubits
-    w_dim = 1 << w_qubits
-    total_qubits = t_qubits + w_qubits
-
-    # Exact tensor state psi[x, y] for x in [0, 2^t), y in [0, 2^w)
-    # After H^{\otimes t}|0>|1> + controlled modular exponentiation:
-    #   |psi> = (1 / sqrt(2^t)) sum_{x=0}^{2^t - 1} |x> |a^x mod N>
-    # We explicitly construct each controlled-U_a^{2^k} permutation sequentially to prove exact
-    # unitary gate-level equivalence (not a classical shortcut!).
-    y_vals = np.ones(t_dim, dtype=np.int64)
-    for k in range(t_qubits):
-        # Controlled modular multiplication by a^(2^k) mod N on bit k of phase register x
-        factor_k = pow(base_a, 1 << k, n_target)
-        mask = ((np.arange(t_dim, dtype=np.int64) >> k) & 1) == 1
-        y_vals[mask] = (y_vals[mask] * factor_k) % n_target
-
-    # Build full (t_dim, w_dim) statevector matrix & apply exact Inverse QFT along phase axis (axis=0)
-    # IQFT_matrix[s, x] = (1/sqrt(2^t)) * exp(-2*pi*i * s * x / 2^t) = FFT / sqrt(2^t)!
-    # Notice: np.fft.fft(psi, axis=0) / sqrt(t_dim) is mathematically identical to the exact QFT^\dagger circuit!
+def order_finding_distribution(n_target: int, base_a: int, counting_qubits: int) -> np.ndarray:
+    """P(s) for the counting register after the inverse Fourier transform."""
+    t_dim = 1 << counting_qubits
+    w_dim = 1 << n_target.bit_length()
+    y = np.ones(t_dim, dtype=np.int64)
+    x = np.arange(t_dim, dtype=np.int64)
+    for k in range(counting_qubits):  # multiply by a^(2^k) where bit k of x is set
+        y = np.where((x >> k) & 1, (y * pow(base_a, 1 << k, n_target)) % n_target, y)
     psi = np.zeros((t_dim, w_dim), dtype=np.complex128)
-    psi[np.arange(t_dim), y_vals] = 1.0 / math.sqrt(float(t_dim))
-    psi_freq = np.fft.fft(psi, axis=0) / math.sqrt(float(t_dim))
+    psi[x, y] = 1.0 / math.sqrt(t_dim)
+    return np.sum(np.abs(np.fft.fft(psi, axis=0) / math.sqrt(t_dim)) ** 2, axis=1)
 
-    # Marginal probability distribution P(s) over phase-register outcomes s in [0, 2^t)
-    probs = np.sum(np.abs(psi_freq) ** 2, axis=1)
-    norm_check = float(np.sum(probs))
 
-    # Identify top interference peaks
-    top_indices = np.argsort(-probs)[:16]
-    peaks: List[Dict[str, Any]] = []
-    recovered_orders: List[int] = []
-    factors_found: List[int] | None = None
+def factors_from_outcome(s: int, n_target: int, base_a: int, counting_qubits: int) -> Tuple[int, Optional[List[int]]]:
+    """(candidate order, factors or None) that one measured value s gives by continued fractions."""
+    r = Fraction(s, 1 << counting_qubits).limit_denominator(n_target - 1).denominator
+    if pow(base_a, r, n_target) != 1 or r % 2:
+        return r, None
+    half = pow(base_a, r // 2, n_target)
+    for g in (math.gcd(half - 1, n_target), math.gcd(half + 1, n_target)):
+        if 1 < g < n_target:
+            return r, sorted([g, n_target // g])
+    return r, None
 
-    for idx in top_indices:
-        s = int(idx)
-        p_s = float(probs[s])
-        if p_s < 1e-4:
-            continue
-        frac = Fraction(s, t_dim).limit_denominator(n_target)
-        r_cand = int(frac.denominator)
-        valid_order = (r_cand > 0) and (pow(base_a, r_cand, n_target) == 1)
-        if valid_order and r_cand not in recovered_orders:
-            recovered_orders.append(r_cand)
-        f_pair = None
-        if valid_order and (r_cand % 2 == 0):
-            x_half = pow(base_a, r_cand // 2, n_target)
-            if x_half != n_target - 1 and x_half != 1:
-                g1 = math.gcd(x_half - 1, n_target)
-                g2 = math.gcd(x_half + 1, n_target)
-                if 1 < g1 < n_target:
-                    f_pair = sorted([g1, n_target // g1])
-                elif 1 < g2 < n_target:
-                    f_pair = sorted([g2, n_target // g2])
-                if f_pair is not None and factors_found is None:
-                    factors_found = f_pair
-        peaks.append(
-            {
-                "measured_s": s,
-                "phase_s_over_2t": round(s / float(t_dim), 6),
-                "probability": round(p_s, 6),
-                "continued_fraction": f"{frac.numerator}/{frac.denominator}",
-                "candidate_r": r_cand,
-                "is_exact_order": valid_order,
-                "extracted_factors": f_pair,
-            }
-        )
 
-    # Exact minimal order r_true for verification
-    r_true = 1
-    while pow(base_a, r_true, n_target) != 1:
-        r_true += 1
+def run_exact_shor_factorization(n_target: int = 15, base_a: Optional[int] = None,
+                                 counting_qubits: Optional[int] = None) -> Dict[str, Any]:
+    """Factor an odd composite N <= 63 with base a (1 < a < N, coprime to N; default: the smallest such a).
 
-    # Total success probability of peaks yielding nontrivial factors (or exact multiples of r)
-    success_prob = sum(pk["probability"] for pk in peaks if pk["extracted_factors"] is not None)
+    Some bases give no factors (`factors` is None then); the real algorithm would pick another one at random.
+    """
+    t0 = time.perf_counter()
+    n = int(n_target)
+    if n < 9 or n > 63 or n % 2 == 0 or all(n % d for d in range(3, math.isqrt(n) + 1, 2)):
+        raise ValueError("n_target must be an odd composite number from 9 to 63 (for example 15, 21, 33 or 35)")
+    a = next(k for k in range(2, n) if math.gcd(k, n) == 1) if base_a is None else int(base_a)
+    if not 1 < a < n or math.gcd(a, n) != 1:
+        raise ValueError(f"base_a must satisfy 1 < a < {n} and share no factor with {n}")
+    t = 2 * n.bit_length() if counting_qubits is None else int(counting_qubits)
+    if not 3 <= t <= 12:
+        raise ValueError("counting_qubits must be 3 to 12")
 
+    probs = order_finding_distribution(n, a, t)
+    success = 0.0
+    factors: Optional[List[int]] = None
+    outcomes: Dict[int, Tuple[int, Optional[List[int]]]] = {}
+    for s in range(1 << t):
+        outcomes[s] = factors_from_outcome(s, n, a, t)
+        if outcomes[s][1] is not None:
+            success += float(probs[s])
+            factors = factors or outcomes[s][1]
+    order = 1
+    while pow(a, order, n) != 1:
+        order += 1
+    top = [int(s) for s in np.argsort(-probs, kind="stable")[:16]]
     return {
-        "algorithm": "Exact Statevector Shor Order-Finding (ModExp + Exact IQFT + Continued Fractions)",
-        "n_target": n_target,
-        "base_a": base_a,
-        "counting_qubits": t_qubits,
-        "work_qubits": w_qubits,
-        "total_qubits": total_qubits,
-        "statevector_dim": t_dim * w_dim,
-        "probability_norm": round(norm_check, 12),
-        "true_multiplicative_order_r": r_true,
-        "factors_found": factors_found,
-        "factoring_verified": factors_found is not None and (factors_found[0] * factors_found[1] == n_target),
-        "nontrivial_peak_probability_sum": round(success_prob, 5),
-        "top_interference_peaks": peaks[:10],
-        "phase_spectrum_sampled": [
-            {"s": int(i), "prob": round(float(probs[i]), 5)}
-            for i in range(0, t_dim, max(1, t_dim // 128))
-        ],
-        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-    }
-
-
-def run_shor_suite_15_and_21() -> Dict[str, Any]:
-    """Run exact Shor quantum factoring for both N=15 (12Q, a=7) and N=21 (15Q, a=2)."""
-    r15 = run_exact_shor_factorization(n_target=15, base_a=7, counting_qubits=8)
-    r21 = run_exact_shor_factorization(n_target=21, base_a=2, counting_qubits=10)
-    return {
-        "engine": "Exact Shor Quantum Order-Finding Suite (12Q N=15 & 15Q N=21)",
-        "n15_12q": r15,
-        "n21_15q": r21,
-        "total_elapsed_ms": round(r15["elapsed_ms"] + r21["elapsed_ms"], 2),
+        "algorithm": "Shor order finding, exact state vector",
+        "n_target": n,
+        "base_a": a,
+        "counting_qubits": t,
+        "work_qubits": n.bit_length(),
+        "total_qubits": t + n.bit_length(),
+        "order": order,
+        "factors": factors,
+        # Probability that one run (one measured s, no repetition) already gives the factors.
+        "success_probability_one_run": success,
+        "probability_sum": float(probs.sum()),
+        "top_outcomes": [{"s": s, "probability": float(probs[s]), "candidate_order": outcomes[s][0],
+                          "factors": outcomes[s][1]} for s in top],
+        "distribution": probs.tolist(),
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
     }

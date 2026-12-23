@@ -1,0 +1,2 @@
+include cpp_core/*.cpp cpp_core/*.h cpp_core/build_native.py cpp_core/CMakeLists.txt
+exclude quantumvista/_native/*

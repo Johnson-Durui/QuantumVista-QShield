@@ -1,194 +1,180 @@
-"""
-QuantumVista Cloud v4.3 — Exact Kraus Density-Matrix Unitary Gate-Folding ZNE
-=============================================================================
+"""Zero-noise extrapolation (ZNE) on the exact noisy density matrix, compared with the ideal result.
 
-Performs TRUE hardware-realistic Zero-Noise Extrapolation (Giurgica-Tiron et al., IEEE QCE 2020)
-by explicitly inserting global unitary folds U -> U (U^dag U)^k at noise scale factors
-lambda in {1, 3, 5, 7} and executing every folded circuit on the C++20 OpenMP exact 2^n x 2^n
-Kraus noisy density-matrix simulator (1Q/2Q depolarizing + T1/T2 thermal relaxation)!
+The circuit is folded globally, U -> U (U^dag U)^k, which multiplies the number of gates (and so the gate noise)
+by the scale factor 1, 3 or 5 without changing the ideal circuit. Each folded circuit runs on the density-matrix
+engine; the same readout error is applied at every scale; with shots > 0 each distribution is sampled.
 
-Returns exact density-matrix Purity Tr(rho^2), von Neumann entropy S(rho), state fidelity
-vs ideal, and Linear / Richardson / Exponential ZNE error mitigation comparisons.
+Everything that turns the three results into one is fixed before the run and never looks at the ideal answer:
+  * outcome probabilities: Richardson extrapolation to scale 0 with the weights 15/8, -5/4, 3/8 (the quadratic
+    through the three points); negative values are set to 0 and the result is renormalised;
+  * the parity <Z...Z>: the same weights applied to the three parities.
+Readout error does not grow with the scale, so extrapolation cannot remove it; the result shows how much is left.
 """
 
 from __future__ import annotations
 
 import math
 import time
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 
+from ..compiler import from_qasm2
 from ..simulators.cpp_engine import run_density_matrix_cpp, run_statevector_cpp
 from ..statevector import GateOp, QuantumCircuit
 
+__all__ = ["invert_gate", "fold_circuit_globally", "compare_noise_and_zne", "SCALE_FACTORS", "RICHARDSON_WEIGHTS"]
 
-def _invert_gate_op(op: GateOp) -> GateOp:
-    """Exact unitary adjoint G^dag for supported single- and two-qubit gates."""
-    g = op.name.lower()
-    if g in ("i", "id", "x", "y", "z", "h", "cx", "cnot", "cz", "swap", "ccx"):
-        return GateOp(op.name, op.targets, op.controls, op.params)
-    if g == "s":
-        return GateOp("sdg", op.targets, op.controls, ())
-    if g == "sdg":
-        return GateOp("s", op.targets, op.controls, ())
-    if g == "t":
-        return GateOp("tdg", op.targets, op.controls, ())
-    if g == "tdg":
-        return GateOp("t", op.targets, op.controls, ())
-    if g in ("rx", "ry", "rz", "rzz", "crx", "cry", "crz"):
-        return GateOp(op.name, op.targets, op.controls, tuple(-float(p) for p in op.params))
-    if g in ("u", "u3") and len(op.params) == 3:
-        th, ph, lam = (float(p) for p in op.params)
-        return GateOp("u3", op.targets, op.controls, (-th, -lam, -ph))
-    return GateOp(op.name, op.targets, op.controls, tuple(-float(p) for p in op.params))
+SCALE_FACTORS = (1, 3, 5)
+RICHARDSON_WEIGHTS = (15 / 8, -5 / 4, 3 / 8)  # Lagrange polynomial through x = 1, 3, 5, evaluated at x = 0
+MAX_QUBITS = 8
+
+_SELF_INVERSE = {"id", "i", "h", "x", "y", "z", "swap"}
+_SWAPPED = {"s": "sdg", "sdg": "s", "t": "tdg", "tdg": "t", "sx": "sxdg", "sxdg": "sx"}
+_NEGATED = {"rx", "ry", "rz", "p", "u1", "rzz", "rxx", "ryy"}
+
+
+def invert_gate(op: GateOp) -> GateOp:
+    """The adjoint of one gate, with the same controls and targets."""
+    name = op.name.lower()
+    if name in _SELF_INVERSE:
+        return op
+    if name in _SWAPPED:
+        return GateOp(_SWAPPED[name], op.targets, op.controls, op.params)
+    if name in _NEGATED:
+        return GateOp(name, op.targets, op.controls, tuple(-float(v) for v in op.params), op.label)
+    if name in ("u3", "u") and len(op.params) == 3:
+        theta, phi, lam = (float(v) for v in op.params)
+        return GateOp("u3", op.targets, op.controls, (-theta, -lam, -phi), op.label)
+    if name == "u2" and len(op.params) == 2:
+        phi, lam = (float(v) for v in op.params)
+        return GateOp("u3", op.targets, op.controls, (-math.pi / 2, -lam, -phi))
+    if name == "iswap":
+        raise ValueError("iswap has no inverse in this gate set: write it as rxx(-pi/2) and ryy(-pi/2) first")
+    raise ValueError(f"no inverse is known for the gate {op.label or op.name!r}")
 
 
 def fold_circuit_globally(circuit: QuantumCircuit, scale_factor: int) -> QuantumCircuit:
-    """
-    Global unitary folding: lambda = 2k + 1 -> U (U^dag U)^k.
-    Mathematically identical to U in the noiseless limit (U^dag U = I), while scaling
-    physical gate noise & decoherence duration by exactly lambda!
-    """
+    """U (U^dag U)^k with scale factor 2k + 1."""
     lam = int(scale_factor)
     if lam < 1 or lam % 2 == 0:
-        raise ValueError(f"Global unitary fold factor must be odd >= 1 (got {scale_factor}).")
-    k = (lam - 1) // 2
-    folded = QuantumCircuit(circuit.num_qubits, name=f"{circuit.name}_fold_{lam}")
-    adj_ops = [_invert_gate_op(op) for op in reversed(circuit.ops)]
-    for op in circuit.ops:
-        folded.ops.append(op)
-    for _ in range(k):
-        for op in adj_ops:
-            folded.ops.append(op)
-        for op in circuit.ops:
-            folded.ops.append(op)
+        raise ValueError(f"the scale factor must be an odd positive integer (got {scale_factor})")
+    inverse = [invert_gate(op) for op in reversed(circuit.ops)]
+    folded = QuantumCircuit(circuit.num_qubits, name=f"{circuit.name}_fold{lam}")
+    folded.ops = list(circuit.ops) + (inverse + list(circuit.ops)) * ((lam - 1) // 2)
     return folded
 
 
-def _build_benchmark_circuit(num_qubits: int) -> QuantumCircuit:
-    qc = QuantumCircuit(num_qubits, name=f"dm_zne_{num_qubits}q")
-    for q in range(num_qubits):
-        qc.ry(0.55 + 0.12 * q, q)
-    for q in range(num_qubits - 1):
-        qc.cx(q, q + 1)
-    for q in range(num_qubits):
-        qc.rz(0.30 * (q + 1), q)
-    for q in range(num_qubits - 1, 0, -1):
-        qc.cx(q - 1, q)
-    return qc
+def _readout(p: np.ndarray, n: int, error: float) -> np.ndarray:
+    """Each qubit is read wrongly with probability `error`, independently."""
+    flip = np.array([[1.0 - error, error], [error, 1.0 - error]])
+    t = p.reshape((2,) * n)
+    for axis in range(n):
+        t = np.moveaxis(np.tensordot(flip, t, axes=([1], [axis])), 0, axis)
+    return t.reshape(-1)
 
 
-def _zz_chain_expectation(diag_probs: np.ndarray, num_qubits: int) -> float:
-    """Compute exact <Z_0 Z_1 ... Z_{n-1}> parity observable from computational diagonal."""
-    idx = np.arange(1 << num_qubits, dtype=np.int64)
-    # Count popcount parity
-    parity = np.zeros_like(idx)
-    for bit in range(num_qubits):
-        parity ^= (idx >> bit) & 1
-    signs = np.where(parity == 0, 1.0, -1.0)
-    return float(np.dot(diag_probs, signs))
+def _parity(p: np.ndarray, n: int) -> float:
+    ones = np.array([bin(k).count("1") for k in range(1 << n)])
+    return float(np.dot(p, np.where(ones % 2 == 0, 1.0, -1.0)))
 
 
-def run_density_matrix_unitary_zne(
-    num_qubits: int = 6,
-    p_depol_1q: float = 0.001,
-    p_depol_2q: float = 0.012,
+def _tvd(p: np.ndarray, q: np.ndarray) -> float:
+    return 0.5 * float(np.sum(np.abs(p - q)))
+
+
+def _hellinger_fidelity(p: np.ndarray, q: np.ndarray) -> float:
+    return float(np.sum(np.sqrt(np.clip(p, 0, None) * np.clip(q, 0, None))) ** 2)
+
+
+def compare_noise_and_zne(
+    circuit: Union[str, QuantumCircuit],
+    shots: int = 4000,
+    seed: int = 2026,
+    gate_1q_error: float = 0.001,
+    gate_2q_error: float = 0.015,
     t1_us: float = 110.0,
-    t2_us: float = 70.0,
-    scale_factors: Sequence[int] = (1, 3, 5, 7),
+    t2_us: float = 75.0,
+    gate_1q_ns: float = 32.0,
+    gate_2q_ns: float = 160.0,
+    readout_error: float = 0.015,
 ) -> Dict[str, Any]:
-    """
-    Execute real Unitary Gate-Folding ZNE on the C++20 Exact Kraus Density Matrix simulator!
+    """Ideal, noisy and extrapolated outcome distributions of a circuit with 1 to 8 qubits.
+
+    `circuit` is a QuantumCircuit or OpenQASM 2 text. shots = 0 uses the exact probabilities instead of samples.
     """
     t0 = time.perf_counter()
-    n = max(2, min(8, int(num_qubits)))
-    base_qc = _build_benchmark_circuit(n)
+    qc = from_qasm2(circuit) if isinstance(circuit, str) else circuit
+    n = qc.num_qubits
+    if not 1 <= n <= MAX_QUBITS:
+        raise ValueError(f"the comparison takes 1 to {MAX_QUBITS} qubits (got {n})")
+    if not qc.ops:
+        raise ValueError("the circuit has no gates")
+    if not 0 <= int(shots) <= 1_000_000:
+        raise ValueError("shots must be 0 (exact probabilities) to 1000000")
+    for name, value, high in (("gate_1q_error", gate_1q_error, 0.5), ("gate_2q_error", gate_2q_error, 0.5),
+                              ("readout_error", readout_error, 0.5)):
+        if not 0.0 <= float(value) < high:
+            raise ValueError(f"{name} must be at least 0 and below {high}")
+    if not (float(t1_us) > 0 and 0 < float(t2_us) <= 2 * float(t1_us)):
+        raise ValueError("t1_us must be positive and t2_us between 0 and 2 * t1_us")
+    if not (float(gate_1q_ns) >= 0 and float(gate_2q_ns) >= 0):
+        raise ValueError("gate times cannot be negative")
 
-    # Ideal noiseless reference
-    ideal_sv = run_statevector_cpp(base_qc, shots=0)
-    ideal_probs = ideal_sv["re"] ** 2 + ideal_sv["im"] ** 2
-    ideal_exp = _zz_chain_expectation(ideal_probs, n)
+    sv = run_statevector_cpp(qc)
+    ideal = sv["re"] ** 2 + sv["im"] ** 2
+    rng = np.random.default_rng(seed)
+    scales: List[Dict[str, Any]] = []
+    measured: List[np.ndarray] = []
+    for lam in SCALE_FACTORS:
+        folded = fold_circuit_globally(qc, lam)
+        dm = run_density_matrix_cpp(folded, p_depol_1q=float(gate_1q_error), p_depol_2q=float(gate_2q_error),
+                                    t1_us=float(t1_us), t2_us=float(t2_us), gate_1q_ns=float(gate_1q_ns),
+                                    gate_2q_ns=float(gate_2q_ns))
+        p = _readout(np.clip(np.real(np.diag(dm["rho"])), 0.0, None), n, float(readout_error))
+        p /= p.sum()
+        if shots:
+            p = rng.multinomial(int(shots), p) / int(shots)
+        measured.append(p)
+        scales.append({"scale_factor": lam, "num_gates": len(folded.ops), "parity": _parity(p, n),
+                       "state_fidelity_before_readout": float(dm["state_fidelity_vs_ideal"]),
+                       "purity_before_readout": float(dm["purity"])})
 
-    lam_list = [int(s) for s in scale_factors]
-    points: List[Dict[str, Any]] = []
-    exps: List[float] = []
+    zne = sum(w * p for w, p in zip(RICHARDSON_WEIGHTS, measured))
+    zne = np.clip(zne, 0.0, None)
+    zne /= zne.sum()
+    noisy = measured[0]
+    ideal_parity = _parity(ideal, n)
+    zne_parity = float(sum(w * s["parity"] for w, s in zip(RICHARDSON_WEIGHTS, scales)))
+    noisy_tvd, zne_tvd = _tvd(noisy, ideal), _tvd(zne, ideal)
 
-    for lam in lam_list:
-        f_qc = fold_circuit_globally(base_qc, lam)
-        dm = run_density_matrix_cpp(
-            f_qc,
-            p_depol_1q=p_depol_1q,
-            p_depol_2q=p_depol_2q,
-            t1_us=t1_us,
-            t2_us=t2_us,
-            compute_ideal_fidelity=True,
-        )
-        diag_p = np.real(np.diag(dm["rho"]))
-        exp_val = _zz_chain_expectation(diag_p, n)
-        exps.append(exp_val)
-        points.append(
-            {
-                "scale_factor": lam,
-                "num_gates": len(f_qc.ops),
-                "expectation_val": round(exp_val, 6),
-                "abs_error": round(abs(exp_val - ideal_exp), 6),
-                "purity": dm["purity"],
-                "von_neumann_entropy_bits": dm["von_neumann_entropy_bits"],
-                "state_fidelity_vs_ideal": dm["state_fidelity_vs_ideal"],
-                "elapsed_ms": dm["elapsed_ms"],
-            }
-        )
-
-    xs = np.array(lam_list, dtype=np.float64)
-    ys = np.array(exps, dtype=np.float64)
-
-    # 1. Linear ZNE (first 2 points lambda = 1, 3)
-    lin_coef = np.polyfit(xs[:2], ys[:2], 1)
-    zne_linear = float(lin_coef[1])
-
-    # 2. Richardson (degree-2 Lagrange extrapolation on lambda = 1, 3, 5)
-    rich_k = min(3, len(xs))
-    rich_poly = np.polyfit(xs[:rich_k], ys[:rich_k], rich_k - 1)
-    zne_richardson = float(rich_poly[-1])
-
-    # 3. Exponential decay fit y(lambda) = A * exp(-gamma * lambda) on strictly same-sign values
-    if all(y * ys[0] > 1e-8 for y in ys[:3]):
-        sign0 = 1.0 if ys[0] >= 0 else -1.0
-        log_y = np.log(np.abs(ys[:3]))
-        slope, intercept = np.polyfit(xs[:3], log_y, 1)
-        zne_exp = float(sign0 * math.exp(intercept))
-    else:
-        zne_exp = zne_richardson
-
-    raw_err = abs(ys[0] - ideal_exp)
-    lin_err = abs(zne_linear - ideal_exp)
-    rich_err = abs(zne_richardson - ideal_exp)
-    exp_err = abs(zne_exp - ideal_exp)
-    best_err = min(lin_err, rich_err, exp_err)
-
+    top = np.argsort(-np.maximum(ideal, np.maximum(noisy, zne)), kind="stable")[:16]
     return {
-        "engine": "cpp20_openmp_density_matrix_unitary_folding_zne",
+        "engine": "native_density_matrix",
         "num_qubits": n,
-        "matrix_dim": 1 << n,
-        "noise_params": {
-            "p_depol_1q": p_depol_1q,
-            "p_depol_2q": p_depol_2q,
-            "t1_us": t1_us,
-            "t2_us": t2_us,
+        "num_gates": len(qc.ops),
+        "shots": int(shots),
+        "seed": int(seed),
+        "noise_model": {"gate_1q_error": float(gate_1q_error), "gate_2q_error": float(gate_2q_error),
+                        "t1_us": float(t1_us), "t2_us": float(t2_us), "gate_1q_ns": float(gate_1q_ns),
+                        "gate_2q_ns": float(gate_2q_ns), "readout_error": float(readout_error)},
+        "extrapolation": {"scale_factors": list(SCALE_FACTORS), "weights": list(RICHARDSON_WEIGHTS),
+                          "method": "Richardson (quadratic through three points), fixed before the run",
+                          "probabilities": "negative values set to 0, then renormalised"},
+        "scales": scales,
+        "metrics": {
+            "noisy_tvd": noisy_tvd,
+            "zne_tvd": zne_tvd,
+            "noisy_over_zne_tvd": noisy_tvd / zne_tvd if zne_tvd > 0 else None,
+            "noisy_hellinger_fidelity": _hellinger_fidelity(noisy, ideal),
+            "zne_hellinger_fidelity": _hellinger_fidelity(zne, ideal),
+            "ideal_parity": ideal_parity,
+            "noisy_parity": scales[0]["parity"],
+            "zne_parity": zne_parity,
+            "noisy_parity_error": abs(scales[0]["parity"] - ideal_parity),
+            "zne_parity_error": abs(zne_parity - ideal_parity),
         },
-        "ideal_expectation": round(ideal_exp, 6),
-        "raw_noisy_expectation": round(float(ys[0]), 6),
-        "raw_abs_error": round(raw_err, 6),
-        "zne_extrapolations": {
-            "linear_val": round(zne_linear, 6),
-            "linear_abs_error": round(lin_err, 6),
-            "richardson_val": round(zne_richardson, 6),
-            "richardson_abs_error": round(rich_err, 6),
-            "exponential_val": round(zne_exp, 6),
-            "exponential_abs_error": round(exp_err, 6),
-            "best_error_reduction_factor": round(raw_err / max(1e-7, best_err), 2),
-        },
-        "folded_points": points,
-        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "distribution": [{"bitstring": format(int(k), f"0{n}b"), "ideal": float(ideal[k]), "noisy": float(noisy[k]),
+                          "zne": float(zne[k])} for k in top],
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
     }
