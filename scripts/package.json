@@ -1,0 +1,9 @@
+{
+  "name": "spear-and-shield-tests",
+  "private": true,
+  "description": "Only scripts/test_page.mjs needs this: it drives the page in Google Chrome.",
+  "license": "MIT",
+  "devDependencies": {
+    "playwright-core": "1.62.1"
+  }
+}

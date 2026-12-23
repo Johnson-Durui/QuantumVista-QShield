@@ -29,7 +29,7 @@ for (const [, , key, text] of used) {
 
 // the terminal pictures on the page are the ones in the README, which the Python tests compare with the programs
 {
-  const plain = (t) => t.replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&').trim();
+  const plain = (t) => t.replace(/<\/?span[^>]*>/g, '').replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&').trim();
   const shown = [...html.matchAll(/<figure class="shot"><pre[^>]*>(.*?)<\/pre>/gs)].map((m) => plain(m[1]));
   for (const name of ['README.md', 'README.en.md']) {
     const readme = [...readFileSync(join(root, name), 'utf8').matchAll(/```console\r?\n(.*?)```/gs)].map((m) => plain(m[1]));
@@ -56,6 +56,15 @@ const spear = new Spear(await loadWasm(readFileSync(join(root, 'site/wasm/spear.
 const c = spear.curve(43, 0, 7), m = 7, M = 1 << m;
 check(c.r === 31 && c.N === 31, 'y^2 = x^3 + 7 over 43 has 31 points, a prime number');
 const form = new ClosedForm(c.r, M);
+// the nudge at which the last bright spot is gone, as the page finds it (duo.mjs) and prints it under the shield
+{
+  const visible = (d, k) => findSpots(toPlate(spear.distribution(c, spear.mul(c, c.G, d), m, k, 7).prob, M), M, c.r).filter((s) => s.x || s.y).length;
+  const start = readFileSync(join(root, 'site/js/duo.mjs'), 'utf8').match(/START = \{ d: (\d+), noise: (\d+), limit: (\d+) \}/).slice(1).map(Number);
+  check(visible(start[0], start[2] - 1) > 0 && visible(start[0], start[2]) === 0, `for the first secret ${start[0]} the line disappears at ±${start[2]}`);
+  let ok = start[1] === 13;
+  for (let d = 1; d < c.r; d++) ok &&= visible(d, 11) > 0 && visible(d, 13) === 0 && visible(d, 14) === 0 && visible(d, 15) === 0;
+  check(ok, 'for every secret the line disappears at ±12 or ±13 and stays away, so the first nudge of ±13 hides it');
+}
 // the numbers the READMEs quote: cases on the page, readings, qubits
 {
   const cases = JSON.parse(readFileSync(join(root, 'site/data/cases.json'), 'utf8')).cases.length;

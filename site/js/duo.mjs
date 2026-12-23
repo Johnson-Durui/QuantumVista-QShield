@@ -1,5 +1,5 @@
 // The two plates at the top of the page. Left: Shor's algorithm on a small curve, the ruler, the
-// dial for the secret. Right: the same lock with a random error in every step of the simulation.
+// dial for the secret. Right, an illustration: the same small curve with a random error in every step.
 import { connect } from './rpc.mjs';
 import { ClosedForm, cellToReading, findSpots, readingToSteps, rulerReading, sumLine, toPlate } from './pattern.mjs';
 import { FULL, Plate } from './plate.mjs';
@@ -10,7 +10,7 @@ const rgb = (name) => getComputedStyle(document.documentElement).getPropertyValu
 const $ = (s, root = document) => root.querySelector(s);
 
 export const CURVE = { p: 43, m: 7 };   // y^2 = x^3 + 7 mod 43: 31 points with the one at infinity, a prime
-export const START = { d: 12, noise: 13 };
+export const START = { d: 12, noise: 13, limit: 12 }; // limit: the nudge at which the last bright spot is gone (tested)
 const SEED = 7;                          // of the errors inside the simulation
 
 /** One plate with its picture, its runs and its ruler. */
@@ -73,11 +73,12 @@ export async function startPlates({ page, t }) {
   const { r } = c, half = (r - 1) >> 1, form = new ClosedForm(r, M);
   const hops = await spear('walk', { p, d: r - 1 }); // G, 2G, ... public knowledge, used to check a reading
   const errors = await spear('errors', { max: half, seed: SEED, n: 240 });
-  const now = { d: START.d, noise: START.noise, Q: hops[START.d - 1], hidden: false };
+  const now = { d: START.d, noise: START.noise, Q: hops[START.d - 1], hidden: false, limit: { secret: START.d, limit: START.limit } };
   const isKey = (d) => d > 0 && hops[d - 1][0] === now.Q[0] && hops[d - 1][1] === now.Q[1];
 
-  const L = new Stage($('#spear-plate'), () => { write(); if (now.hidden) uncover(); });
-  const R = new Stage($('#shield-plate'), () => write());
+  const L = new Stage($('#spear-plate'), () => placed(L));
+  const R = new Stage($('#shield-plate'), () => placed(R));
+  const placed = (s) => { write(); if (now.hidden) uncover(s); };
   page.listeners.add((what) => { if (what === 'lang') write(); });
   const stages = [L, R];
   for (const s of stages) { s.colours(); s.ruler.setGrid(r); s.fit(); }
@@ -109,7 +110,7 @@ export async function startPlates({ page, t }) {
     const list = targets(s);
     s.ruler.setSpots(list);
     const q = near(list);
-    if (q && !(s === L && now.hidden)) s.ruler.place(q.x, q.y, { animate }); else s.ruler.clear(!!list.length);
+    if (q && !now.hidden) s.ruler.place(q.x, q.y, { animate }); else s.ruler.clear(); // a hidden key is left to the visitor
   }
 
   // ---- the lines under the plates
@@ -122,7 +123,7 @@ export async function startPlates({ page, t }) {
       const sum = () => sumLine(q.x, q.y, r, a).replace(`× ${a.d} `, `× <b>${a.d}</b> `);
       if (q && !a) { line(0, t('measure', q.x, q.y)); line(1, t('no_sum')); line(2, t('no_check')); }
       else if (q) { line(0, t('measure', q.x, q.y)); line(1, sum()); line(2, ok ? t('is_key', a.d) : t('not_key', a.d), ok ? 'yes' : 'no'); }
-      else if (s === L) { line(0, t('lay_ruler')); line(1, '…'); line(2, '…'); }
+      else if (s === L || s.ruler.spots.length) { line(0, t('lay_ruler')); line(1, '…'); line(2, '…'); }
       else { line(0, t('spots_left', bright, r - 1)); line(1, t('no_ruler')); line(2, t('no_key'), 'no'); }
       const k = s.tally ?? 0;
       $('b', s === L ? $('#spear-count') : $('#shield-count')).textContent = num(k);
@@ -143,27 +144,43 @@ export async function startPlates({ page, t }) {
     const res = await spear('plate', { p, Q: now.Q, m, noise, seed: SEED });
     return { P: toPlate(res.prob, res.M), res };
   }
+  /** The nudge from which on no bright spot is left: 12 or 13, depending on the key. Tried from the top down. */
+  async function findLimit(secret) {
+    const Q = now.Q;
+    let k = half;
+    for (; k > 0; k--) {
+      const { P } = await develop(R, k);
+      if (now.Q !== Q) return;
+      if (findSpots(P, M, r).some((s) => s.x || s.y)) break;
+    }
+    now.limit = { secret, limit: k + 1 };
+    page.emit('limit');
+  }
   async function take(s, noise, opt = {}) {
     const id = (s.job = (s.job ?? 0) + 1);
+    s.root.dataset.busy = '1';
     const { P, res } = await develop(s, noise);
     if (id !== s.job) return;
     s.exact = res; s.bright = findSpots(P, M, r);
     await s.show(P, M, opt);
     if (id !== s.job) return;
     judge(s); s.tally = tally(s); lay(s, opt.animate ?? false); write();
+    s.root.dataset.taken = id; s.root.dataset.busy = '0'; // for scripts/test_page.mjs
     if (s === L) announce();
   }
   const both = (opt) => Promise.all([take(L, 0, opt), take(R, now.noise, opt)]);
 
-  function cover(on) { now.hidden = on; dial.hide(on); if (on) L.ruler.clear(true); }
-  async function uncover() {
-    const q = L.ruler.target, a = q && rulerReading(q.x, q.y, r);
+  function cover(on) { now.hidden = on; dial.hide(on); if (on) for (const s of stages) s.ruler.clear(); }
+  async function uncover(solved) {
+    const q = solved.ruler.target, a = q && rulerReading(q.x, q.y, r);
     if (!a || !isKey(a.d)) return;
     const id = turn;
     await new Promise((f) => setTimeout(f, still() ? 0 : 650));
     if (id !== turn || !now.hidden) return;
     now.d = await spear('reveal');
-    dial.show(now.d); cover(false); write(); announce();
+    dial.show(now.d); cover(false);
+    for (const s of stages) if (s !== solved) lay(s, true);
+    write(); announce();
   }
 
   const dial = new Dial($('#dial'), {
@@ -174,15 +191,16 @@ export async function startPlates({ page, t }) {
       form.plate(d, form.out ??= new Float32Array(M * M));
       L.plate.tone(form.out, M); L.P = form.out.slice(); L.ruler.clear(true);
     },
-    onSet: (d) => { turn++; now.d = d; now.Q = hops[d - 1]; both({ fade: 120, seed: 100 + d }); },
+    onSet: (d) => { turn++; now.d = d; now.Q = hops[d - 1]; both({ fade: 120, seed: 100 + d }).then(() => findLimit(d)); },
   });
   const nudge = new Nudge($('#nudge'), {
     max: half, value: now.noise, errors: (k, n) => errors[k].slice(0, n),
-    onChange: (k) => { now.noise = k; $('#nudge-by').textContent = `±${k}`; take(R, k, { fade: 140 }); page.emit('noise'); },
+    onChange: (k) => { now.noise = k; $('#nudge-by').textContent = `±${k}`; take(R, k, { fade: 140 }); },
   });
   $('#hide').addEventListener('click', async () => {
     turn++; now.Q = await spear('hide', { p }); cover(true); write(); announce();
     await both({ fade: 200, seed: 1000 + turn });
+    findLimit('hidden');
   });
   let shot = 0;
   for (const b of document.querySelectorAll('[data-runs]')) b.addEventListener('click', async () => {
@@ -218,5 +236,5 @@ export async function startPlates({ page, t }) {
     await both({ fade: 0 });
     words.R.classList.remove('developing');
   })();
-  return { spear, curve: c, hops, start: START.d, announce, noise: () => now.noise, opening };
+  return { spear, curve: c, hops, start: START.d, announce, limit: () => now.limit, opening };
 }

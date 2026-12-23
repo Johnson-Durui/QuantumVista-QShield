@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>矛与盾 · QuantumVista · QShield</title>
-<meta name="description" content="旧锁里藏着一条直线，量子计算机一眼就能看见。新锁把每个点都推歪了一点，线就找不回来了。">
+<meta name="description" content="旧锁里藏着一条直线，量子计算机一眼就能看见。新锁 ML-KEM 把每个点推歪一点，线就找不回来了。">
 <meta property="og:title" content="矛与盾 · Spear and Shield">
-<meta property="og:description" content="旧锁里藏着一条直线，量子计算机一眼就能看见。新锁把每个点都推歪了一点，线就找不回来了。">
+<meta property="og:description" content="旧锁里藏着一条直线，量子计算机一眼就能看见。新锁 ML-KEM 把每个点推歪一点，线就找不回来了。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://johnson-durui.github.io/QuantumVista-QShield/">
 <meta property="og:image" content="https://johnson-durui.github.io/QuantumVista-QShield/img/card.jpg">
@@ -60,6 +60,7 @@
   <article class="half spear">
     <header><p class="big" aria-hidden="true" data-t="spear">矛</p><p class="lead"><span data-t="spear_lead1">旧锁里藏着一条直线，</span><span data-t="spear_lead2">量子计算机一眼就能看见。</span></p></header>
     <div class="plate" id="spear-plate"><canvas role="img"></canvas><svg class="overlay" aria-hidden="false"></svg></div>
+    <p class="cap" data-t="grains">模拟器只拿到公钥，每一粒是一次读数。</p>
     <div class="control">
       <span class="name" data-t="secret">私钥</span>
       <div class="dial" id="dial" tabindex="0" role="slider" data-t-label="dial_label" aria-label="私钥"><div class="strip"></div><i></i><em data-t="covered">藏着</em></div>
@@ -79,10 +80,11 @@
   <p class="and" aria-hidden="true" data-t="and">与</p>
 
   <article class="half shield">
-    <header><p class="big" aria-hidden="true" data-t="shield">盾</p><p class="lead"><span data-t="shield_lead1">新锁把每个点都推歪了一点，</span><span data-t="shield_lead2">线就找不回来了。</span></p></header>
+    <header><p class="big" aria-hidden="true" data-t="shield">盾</p><p class="lead"><span data-t="shield_lead1">新锁 ML-KEM 推歪每个点，</span><span data-t="shield_lead2">线就找不回来了。</span></p></header>
     <div class="plate" id="shield-plate"><canvas role="img"></canvas><svg class="overlay" aria-hidden="false"></svg></div>
+    <p class="cap" data-t="illustration">这张底片是示意：同一条小曲线，人为加了误差，不是在攻击 ML-KEM。</p>
     <div class="control">
-      <span class="name"><span data-t="nudge">推歪</span> <span id="nudge-by" class="by">±11</span></span>
+      <span class="name"><span data-t="nudge">推歪</span> <span id="nudge-by" class="by">±13</span></span>
       <div class="nudge" id="nudge" tabindex="0" role="slider" data-t-label="nudge_label" aria-label="把每个点推歪多少"><svg aria-hidden="true"></svg></div>
     </div>
     <div class="row">
@@ -127,7 +129,7 @@
     <button type="button" class="pill" id="solve" data-t="solve">解 768 个未知数</button>
   </div>
   <p class="note" id="plate-note"></p>
-  <p class="text" data-t="sh3">有误差时只剩下试：把每一种可能的秘密代进去，看结果是不是都只差 ±2 以内。秘密的每个数字有 5 种可能，未知数每多一个，要试的就乘 5。</p>
+  <p class="text" data-t="sh3">最直接的办法是一个个试：把每一种可能的秘密代进去，看结果是不是都只差 ±2 以内。秘密的每个数字有 5 种可能，未知数每多一个，要试的就乘 5。</p>
   <div class="scroll"><table class="ladder" id="ladder">
     <thead><tr><th data-t="th_unknowns">未知数</th><th data-t="th_tries">要试</th><th data-t="th_time">你的浏览器用时</th><th class="bar"></th></tr></thead>
     <tbody></tbody>
@@ -154,7 +156,7 @@
   <p class="text" data-t="sg2">点任何一个点，就把那个字节翻转一位，再验证一次：错一位，签名就作废。再点一下，改回来。</p>
   <label class="sentence"><span class="sr" data-t="sentence_label">要签名的话</span><input id="sentence" maxlength="200" autocomplete="off" spellcheck="false"></label>
   <div class="sigs" id="sigs">
-    <figure data-alg="schnorr"><figcaption><b>Schnorr · BIP-340</b><span data-t="sig_schnorr">比特币现在用的签名。矛能从公钥算出它的私钥。</span></figcaption><canvas></canvas><p class="verdict"></p></figure>
+    <figure data-alg="schnorr"><figcaption><b>Schnorr · BIP-340</b><span data-t="sig_schnorr">比特币现在用的签名。足够大的量子计算机能从公钥算出私钥；这里的矛只对付得了极小的曲线。</span></figcaption><canvas></canvas><p class="verdict"></p></figure>
     <figure data-alg="mldsa"><figcaption><b>ML-DSA-65</b><span data-t="sig_mldsa">格上的签名，和 ML-KEM 一样靠推歪的方程。</span></figcaption><canvas></canvas><p class="verdict"></p></figure>
     <figure data-alg="slh"><figcaption><b>SLH-DSA-SHA2-128s</b><span data-t="sig_slh">只靠哈希函数。最大，也签得最慢。</span></figcaption><canvas></canvas><p class="verdict"></p></figure>
   </div>
@@ -169,14 +171,14 @@ pip install ./qshield ./quantumvista</code></pre>
   <div class="programs">
     <article class="program">
       <h3>QuantumVista</h3>
-      <p data-t="qv_what">量子线路模拟器，矛就是它的 Shor 引擎。每个引擎都和独立的工具对过数。</p>
+      <p data-t="qv_what">量子线路模拟器，矛就是它的 Shor 引擎。每个引擎都和独立的工具或公式对过数。</p>
       <figure class="shot"><pre tabindex="0">$ quantumvista shor
 The curve y² = x³ + 7 (mod 43) has 31 points.
 Start G = (2, 12), public key Q = (37, 36).
 From G and Q alone, 19 simulated qubits give 16384 readings.
 They pile up here:
 
-  · · · · · · · · · · · · · · · · · · · · · ● · · · · · · · · ·
+<span class="plate-lines">  · · · · · · · · · · · · · · · · · · · · · ● · · · · · · · · ·
   · · · · · · · · ○ · · · · · · · · · · · · · · · · · · · · · ·
   · · · · · · · · · · · · · · · · · · · · · · · · · · ○ · · · ·
   · · · · · · · · · · · · · ○ · · · · · · · · · · · · · · · · ·
@@ -197,7 +199,7 @@ They pile up here:
   · · · · ○ · · · · · · · · · · · · · · · · · · · · · · · · · ·
   · · · · · · · · · · · · · · · · · · · · · · ○ · · · · · · · ·
   · · · · · · · · · ● · · · · · · · · · · · · · · · · · · · · ·
-
+</span>
 Measure  3 right of the centre, 5 up
 Divide   3 × 12 = 36 = 31 + 5
 Check    12 hops from G land on Q: the secret key is 12

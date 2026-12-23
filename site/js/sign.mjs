@@ -12,8 +12,8 @@ export function mountSign({ page, t }) {
   const panes = figs.map((fig) => ({ fig, alg: fig.dataset.alg, cv: $('canvas', fig), sig: null, flips: new Set(), ok: null, ms: 0, job: 0 }));
   let text = '';
 
-  const pitch = () => (innerWidth < 600 ? 4 : 6);
   const size = (n) => Math.ceil(Math.sqrt(n));
+  const pitch = () => Math.min(innerWidth < 600 ? 4 : 6, $('#sigs').clientWidth / size(7856)); // one scale for all three; the largest fits
   function draw(p) {
     const n = p.sig?.length ?? { schnorr: 64, mldsa: 3309, slh: 7856 }[p.alg], side = size(n), s = pitch(), dpr = Math.min(devicePixelRatio || 1, 2);
     p.cv.width = p.cv.height = Math.round(side * s * dpr); p.cv.style.width = p.cv.style.height = `${side * s}px`;

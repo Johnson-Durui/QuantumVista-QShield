@@ -50,7 +50,7 @@ function soon(id, start) {
 speak();
 let plates = null;
 const spearChapter = mountSpearChapter({ page, t });
-soon('shield', mountShield({ page, t, plateNoise: () => plates?.noise() ?? START.noise }));
+soon('shield', mountShield({ page, t, plateLimit: () => plates?.limit() ?? { secret: START.d, limit: START.limit } }));
 soon('exam', mountExam({ page, t }));
 soon('sign', mountSign({ page, t }));
 plates = await startPlates({ page, t });

@@ -7,7 +7,7 @@ const rgb = (name) => getComputedStyle(document.documentElement).getPropertyValu
 const fmt = (x) => x.toLocaleString('en-US');
 
 /** Lays out the chapter and returns the function that sets it to work. */
-export function mountShield({ page, t, plateNoise }) {
+export function mountShield({ page, t, plateLimit }) {
   let worker = null;
   const work = (...a) => (worker ??= connect(new URL('./worker-lwe.mjs', import.meta.url)))(...a);
   const cards = [...document.querySelectorAll('#shield .card')];
@@ -58,7 +58,8 @@ export function mountShield({ page, t, plateNoise }) {
     $('#rate').textContent = t('rate', fmt(Math.round((rate || 3e8) / 1e6) * 1e6));
     $('#rate').style.visibility = rate ? '' : 'hidden'; // its place is kept until there is something to say
     $('#more').textContent = t('more', top + 1);
-    $('#plate-note').textContent = t('plate_note', plateNoise());
+    const { secret, limit } = plateLimit();
+    $('#plate-note').textContent = t('plate_note', limit); $('#plate-note').dataset.secret = secret;
     $('#best').innerHTML = t('best');
   }
   async function measure(n) {
@@ -73,13 +74,13 @@ export function mountShield({ page, t, plateNoise }) {
     writeLadder();
     return res;
   }
-  $('#more').addEventListener('click', async (e) => {
-    e.currentTarget.disabled = true;
+  $('#more').addEventListener('click', async () => {
+    $('#more').disabled = true;
     await measure(top + 1);
-    e.currentTarget.disabled = top >= 15;
+    $('#more').disabled = top >= 15;
   });
   page.listeners.add((what) => { if (what === 'lang') writeLadder(); if (what === 'theme' || what === 'lang') cards.forEach((c, i) => drawCard(c, last.solved?.[i])); });
-  page.listeners.add((what) => { if (what === 'noise') writeLadder(); });
+  page.listeners.add((what) => { if (what === 'limit') writeLadder(); });
   new ResizeObserver(() => cards.forEach((c, i) => drawCard(c, last.solved?.[i]))).observe(cards[0]);
 
   for (let n = 1; n <= FIRST; n++) row(n);

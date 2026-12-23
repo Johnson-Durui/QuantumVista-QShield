@@ -40,13 +40,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #theme path { fill: currentColor; stroke: none; }
 
 /* ---- the two plates */
-.duo { display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr); }
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr); grid-template-rows: repeat(7, auto); }
+.half { display: grid; grid-row: 1 / span 7; grid-template: subgrid / minmax(0, 1fr); } /* the halves share their rows, so both sides stay level */
 .half > header { display: flex; align-items: flex-end; gap: 22px; height: 146px; padding-bottom: 18px; }
 .big { font: 900 clamp(92px, 10vw, 124px)/.94 var(--display); margin: 0; letter-spacing: -.02em; }
 .lead { margin: 0; font-size: clamp(18px, 1.95vw, 23px); line-height: 1.45; padding-bottom: 4px; }
-.and { margin: 0; align-self: start; height: 146px; padding-bottom: 24px; display: flex; align-items: flex-end; justify-content: center; font: 400 24px/1 var(--display); color: var(--ink-3); }
+.and { grid-row: 1; margin: 0; align-self: start; height: 146px; padding-bottom: 24px; display: flex; align-items: flex-end; justify-content: center; font: 400 24px/1 var(--display); color: var(--ink-3); }
 
 .plate { position: relative; aspect-ratio: 1; background: var(--film); box-shadow: 0 0 0 1px var(--film-edge); border-radius: 2px; user-select: none; -webkit-user-select: none; }
+.cap { margin: 10px 0 0; font-size: 15px; line-height: 1.5; color: var(--ink-2); }
 .plate canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 2px; }
 .overlay { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; touch-action: pan-y; }
 .overlay .cross { stroke: rgb(var(--ink-rgb) / .22); stroke-width: calc(1px * var(--px, 1.7)); fill: none; }
@@ -93,7 +95,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .wrap { width: calc(100% - 32px); }
   .brand span { display: none; }
   .top nav { gap: 16px; }
-  .duo { display: block; }
+  .duo, .half { display: block; }
   .half > header { height: auto; align-items: center; gap: 16px; padding: 18px 0 16px; }
   .big { font-size: 84px; }
   .lead { font-size: 18px; padding: 0; }
@@ -240,7 +242,8 @@ td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-a
 .cmd { background: var(--film); box-shadow: 0 0 0 1px var(--film-edge); padding: 12px 14px; border-radius: 2px; overflow-x: auto; margin: 0 0 14px; }
 .cmd code, .shot pre { font: 13.5px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .shot { margin: 0 0 12px; container-type: inline-size; }
-.shot pre { margin: 0; padding: 12px; background: #10161b; color: #e8e6dc; border-radius: 2px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: min(12.5px, 2.4cqi); line-height: 1.4; }
+.shot pre { margin: 0; padding: 12px; background: #10161b; color: #e8e6dc; border-radius: 2px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; }
+.shot .plate-lines { display: block; white-space: pre; font-size: min(1em, 2.4cqi); } /* a picture: whole on every screen */
 .end { padding: 120px 0 80px; }
 .end h2 { font-size: 34px; }
 .end ul { margin: 0 0 30px; padding-left: 1.2em; max-width: 44em; }
